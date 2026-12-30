@@ -1,3 +1,8 @@
+## v1.0.3 - 2026-12-30
+- **Type:** patch
+- **Description:** The Encoder page has the layout of the Python app again: files with colored status, encoding settings in two columns, a large progress bar, and FPS, elapsed time, and ETA always in view.
+- **Notes:** The window opens higher at the first start, so the whole page fits.
+
 ## v1.0.2 - 2026-12-30
 - **Type:** patch
 - **Description:** Nothing has to be installed any more: the app also downloads MKVToolNix and the Windows App Runtime by itself, and no longer needs the Visual C++ Redistributable.

@@ -15,11 +15,12 @@ pub(super) const SETTINGS_TABS: [(&str, Icon, f64); 4] = [
     ("Customization", Icon::Palette, 89.0),
     ("Data", Icon::Database, 29.0),
 ];
-/// Space between the settings of a run, across and down.
-const COLUMN_SPACE: f64 = 32.0;
-const ROW_SPACE: f64 = 12.0;
-/// Width of the longest name beside a list.
-const NAME: f64 = 44.0;
+/// Space between the settings of a run.
+const COLUMN_SPACE: f64 = 24.0;
+/// Height of a file in the list.
+const ROW_HEIGHT: f64 = 56.0;
+/// Text widths of the numbers of a run: FPS, elapsed, and ETA.
+const NUMBERS: [f64; 3] = [54.0, 106.0, 82.0];
 /// Height of the accent buttons.
 const SWATCH: f64 = 40.0;
 
@@ -43,16 +44,19 @@ impl MainWindow {
             page_header("Encoder", &self.status),
             self.files_card(ctx),
             self.encoding_settings(ctx),
-            self.run_card(ctx),
+            card(self.progress()),
+            self.run_row(ctx),
         ])
     }
 
     /// Height of the list: what the window leaves for it.
     fn list_height(&self) -> f64 {
         /// Everything else on the page, with both lists beside each other.
-        const OTHERS: f64 = 472.0;
-        const LEAST: f64 = 128.0;
-        let others = if self.two_columns() { OTHERS } else { OTHERS + 32.0 + ROW_SPACE };
+        const OTHERS: f64 = 554.0;
+        /// Two files.
+        const LEAST: f64 = 2.0 * ROW_HEIGHT + 6.0 + 22.0;
+        let others = if self.two_columns() { OTHERS } else { OTHERS + 67.0 };
+        let others = if self.one_run_row() { others } else { others + 32.0 + CARD_GAP };
         (self.window.height - others).max(LEAST)
     }
 
@@ -61,62 +65,64 @@ impl MainWindow {
         let free = !self.state.run.is_active();
         let any = !self.items.is_empty();
         let completed = self.items.iter().any(|item| item.status == Status::Completed);
-        let count = if any { self.items.len().to_string() } else { String::new() };
-        let title = horizontal(
-            10.0,
-            vec![
-                middle("Files").font_weight(FontWeight::SEMI_BOLD).into(),
-                middle_dim(count).into(),
-            ],
-        );
-        let actions = [
-            (Icon::ClearDone, "Remove completed", free && completed, Message::RemoveCompleted),
-            (Icon::Delete, "Clear list", free && any, Message::ClearFiles),
-            (Icon::Add, "Add files", free, Message::ChooseFiles),
-        ];
-        // Without room for the names, only the symbols.
-        let names = self.content_width() >= 480.0 + layout::text_width(110.0);
-        let actions = actions.map(|(icon, name, enabled, message)| {
-            if names {
-                command(ctx, icon, name, None, enabled, message)
-            } else {
-                icon_button(ctx, icon, name, enabled, message)
-            }
-        });
+        let count = match self.items.len() {
+            1 => "1 file".into(),
+            count => format!("{count} files"),
+        };
         let height = self.list_height();
         let list = if any {
             let rows = self.items.iter().map(|item| KeyedView::new(item.id, self.file_row(ctx, item, free)));
             ScrollViewer::new()
                 .automation_id("scroll-files")
-                .height(height)
+                .height(height - 2.0)
                 .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
                 .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-                // Room for the scroll bar.
                 .content(
                     Border::new()
-                        .padding(Thickness::new(0.0, 0.0, 14.0, 0.0))
-                        .content(StackPanel::new().spacing(4.0).keyed_children(rows)),
+                        // Room for the scroll bar too.
+                        .padding(10.0)
+                        .content(StackPanel::new().spacing(6.0).keyed_children(rows)),
                 )
         } else {
-            Border::new().height(height).content(
+            Border::new().height(height - 2.0).content(
                 middle_dim("Drop MKV and MP4 files here").horizontal_alignment(HorizontalAlignment::Center),
             )
         };
+        let over = self.dragging && free;
+        let list = well(over, StackPanel::new().keyed_children([KeyedView::new(u64::from(any), list)]));
+        // Without room for the names, only the symbols.
+        let names = self.content_width() >= 80.0 + 3.0 * 48.0 + layout::text_width(250.0);
+        let action = |icon, name, enabled, message| {
+            if names {
+                command(ctx, icon, name, None, enabled, message)
+            } else {
+                icon_button(ctx, icon, name, enabled, message)
+            }
+        };
         let content = stack_spaced(
-            10.0,
+            CARD_GAP,
             vec![
-                split_row(title, horizontal(8.0, actions.into())),
-                StackPanel::new().keyed_children([KeyedView::new(u64::from(any), list)]),
+                split_row(section(Icon::Folder, "Files"), middle_dim(count).into()),
+                list,
+                split_row(
+                    horizontal(
+                        8.0,
+                        vec![
+                            action(Icon::ClearDone, "Remove completed", free && completed, Message::RemoveCompleted),
+                            action(Icon::Delete, "Clear list", free && any, Message::ClearFiles),
+                        ],
+                    ),
+                    action(Icon::Add, "Add files", free, Message::ChooseFiles),
+                ),
             ],
         );
-        let over = self.dragging && free;
         let drop = DragDropAction::new(DragDropOperation::Copy).caption("Add files");
         Border::new()
             .background(ThemeBrush::CardBackground)
-            .border_brush(if over { ThemeBrush::Accent } else { ThemeBrush::CardStroke })
-            .border_thickness(if over { 2.0 } else { 1.0 })
+            .border_brush(ThemeBrush::CardStroke)
+            .border_thickness(1.0)
             .corner_radius(8.0)
-            .padding(if over { 15.0 } else { 16.0 })
+            .padding(16.0)
             .drop_policy(if free { DragDropPolicy::new().storage_items(drop) } else { DragDropPolicy::new() })
             .on_drag_enter(ctx.callback(|_: DragKind| Message::FilesDragged(true)))
             .on_drag_leave(ctx.message(Message::FilesDragged(false)))
@@ -136,54 +142,61 @@ impl MainWindow {
         if !item.error.is_empty() {
             facts.push(item.error.replace(['\r', '\n'], " "));
         }
-        let (icon, name, tone) = match item.status {
-            Status::Queued => (Icon::Waiting, "Queued", Tone::Neutral),
-            Status::Processing => (Icon::Play, "Processing", Tone::Attention),
-            Status::Paused => (Icon::Pause, "Paused", Tone::Neutral),
-            Status::Comparing => (Icon::Test, "VMAF check", Tone::Attention),
-            Status::Completed => (Icon::Ready, "Completed", Tone::Success),
-            Status::Failed => (Icon::Cancel, "Failed", Tone::Critical),
-            Status::Canceled => (Icon::Cancel, "Canceled", Tone::Neutral),
+        let (name, tone) = match item.status {
+            Status::Queued => ("Queued", Tone::Attention),
+            Status::Processing => ("Processing", Tone::Attention),
+            Status::Paused => ("Paused", Tone::Caution),
+            Status::Comparing => ("VMAF check", Tone::Attention),
+            Status::Completed => ("Completed", Tone::Success),
+            Status::Failed => ("Failed", Tone::Critical),
+            Status::Canceled => ("Canceled", Tone::Caution),
         };
+        let at_work = matches!(item.status, Status::Processing | Status::Comparing);
         let facts = facts.join("  ·  ");
-        Grid::new()
-            .columns([
-                GridLength::STAR,
-                GridLength::Pixel(20.0 + layout::text_width(74.0)),
-                GridLength::Pixel(ICON_BUTTON),
-            ])
-            .column_spacing(12.0)
-            .children((
-                cell(
-                    0,
-                    stack_spaced(
-                        2.0,
-                        vec![
-                            middle(item.name()).tooltip(item.path.display().to_string()),
-                            middle_dim(&facts).tooltip(facts.clone()),
-                        ],
-                    ),
-                ),
-                cell(1, status_label(icon, name, tone, self.is_dark)),
-                cell(2, icon_button(ctx, Icon::Delete, "Remove file", free, Message::RemoveFile(item.id))),
-            ))
+        Border::new()
+            .background(ThemeBrush::CardBackground)
+            .border_brush(ThemeBrush::CardStroke)
+            .border_thickness(1.0)
+            .corner_radius(6.0)
+            .height(ROW_HEIGHT)
+            .padding(Thickness::new(14.0, 0.0, 10.0, 0.0))
+            .content(
+                Grid::new()
+                    .columns([
+                        GridLength::STAR,
+                        GridLength::Pixel(24.0 + layout::text_width(74.0)),
+                        GridLength::Pixel(BADGE),
+                    ])
+                    .column_spacing(10.0)
+                    .children((
+                        cell(
+                            0,
+                            stack_spaced(
+                                2.0,
+                                vec![
+                                    middle(item.name())
+                                        .font_weight(FontWeight::SEMI_BOLD)
+                                        .tooltip(item.path.display().to_string()),
+                                    middle_dim(&facts).tooltip(facts.clone()),
+                                ],
+                            ),
+                        ),
+                        cell(1, badge(name, tone, at_work, self.is_dark)),
+                        cell(2, remove_button(ctx, "Remove file", free, self.is_dark, Message::RemoveFile(item.id))),
+                    )),
+            )
     }
 
     /// Whether both lists have room beside each other.
     fn two_columns(&self) -> bool {
-        // Longest entry and its box, the name, and the space between them.
-        let column = layout::text_width(240.0) + 50.0 + layout::text_width(NAME) + 12.0;
+        // Longest entry and its box.
+        let column = layout::text_width(222.0) + 50.0;
         self.content_width() - 34.0 >= 2.0 * column + COLUMN_SPACE
     }
 
     /// The choices for the next run.
     fn encoding_settings(&self, ctx: &Ctx) -> View {
         let settings = &self.settings;
-        let inner = self.content_width() - 34.0;
-        let two = self.two_columns();
-        let column = if two { (inner - COLUMN_SPACE) / 2.0 } else { inner };
-        let box_width = (column - 12.0 - layout::text_width(NAME)).min(380.0);
-
         let mut crf: Vec<(Option<u8>, String)> = Vec::new();
         if settings.show_auto_crf {
             crf.push((None, format!("Auto · VMAF 95 or 90, else CRF {}", settings.crf)));
@@ -194,15 +207,20 @@ impl MainWindow {
             let speed = PRESET_SPEEDS.get(usize::from(value)).copied().unwrap_or_default();
             (value, format!("{} · {speed}", preset_name(value)))
         });
+        let above = |name: &str, list: View| stack_spaced(4.0, vec![middle(name).into(), list]);
         let lists = vec![
-            split_row(middle("CRF").into(), list(ctx, "CRF", box_width, crf, chosen, Message::SetCrf)),
-            split_row(
-                middle("Preset").into(),
-                list(ctx, "Preset", box_width, presets.collect(), settings.preset, Message::SetPreset),
-            ),
+            above("CRF", list(ctx, "CRF", crf, chosen, Message::SetCrf)),
+            above("Preset", list(ctx, "Preset", presets.collect(), settings.preset, Message::SetPreset)),
         ];
         let row = |name: &str, tip: &str, value: bool, enabled: bool, message: fn(bool) -> Message| {
-            split_row(middle(name).tooltip(tip), switch_if(enabled, name, value, ctx.callback(message)))
+            // A switch is higher than what can be seen of it.
+            Border::new().margin(Thickness::new(0.0, -4.0, 0.0, -4.0)).content(horizontal(
+                12.0,
+                vec![
+                    switch_if(enabled, name, value, ctx.callback(message)),
+                    middle(name).opacity(if enabled { 1.0 } else { 0.45 }).tooltip(tip),
+                ],
+            ))
         };
         let switches = vec![
             row(
@@ -234,66 +252,112 @@ impl MainWindow {
                 Message::SetKeepImages,
             ),
         ];
-        card(stack_spaced(ROW_SPACE, vec![grid_of(if two { 2 } else { 1 }, ROW_SPACE, lists), grid_of(2, 4.0, switches)]))
+        card(stack_spaced(
+            CARD_GAP,
+            vec![
+                section(Icon::Settings, "Encoding settings"),
+                grid_of(if self.two_columns() { 2 } else { 1 }, CARD_GAP, lists),
+                grid_of(2, 0.0, switches),
+            ],
+        ))
     }
-    /// How far the run is, and the buttons for it.
-    fn run_card(&self, ctx: &Ctx) -> View {
+
+    /// Bar with what goes on written in it.
+    fn progress(&self) -> View {
+        const HEIGHT: f64 = 34.0;
         let run = &self.state.run;
         let active = run.is_active();
-        let place = format!("File {} of {}", run.file.max(1), run.total);
-        let failed = self.items.iter().filter(|item| item.status == Status::Failed).count();
-        let title: View = match run.phase {
-            Phase::Ready => middle("Ready").into(),
-            Phase::Running => middle(place).into(),
-            Phase::Paused => middle(format!("{place}, paused")).into(),
-            Phase::Stopping => middle("Stopping…").into(),
-            Phase::Completed => status_label(Icon::Ready, "Completed", Tone::Success, self.is_dark),
-            Phase::Partly => {
-                status_label(Icon::Cancel, &format!("Finished, {failed} failed"), Tone::Critical, self.is_dark)
-            }
-            Phase::Canceled => status_label(Icon::Cancel, "Canceled", Tone::Neutral, self.is_dark),
-        };
-        let mut facts = Vec::new();
-        if active {
-            facts.extend(run.part.map(|part| format!("{:.0}%", part * 100.0)));
-            facts.extend(run.fps.as_ref().map(|fps| format!("{fps} FPS")));
-            facts.extend(run.left.map(|left| format!("ETA {}", format_time(left))));
-            facts.push(format!("Elapsed {}", format_time(run.clock.seconds())));
+        let mut place = format!("File {} of {}", run.file.max(1), run.total);
+        if let Some(part) = run.part.filter(|_| active) {
+            place += &format!("  ·  {:.0}%", part * 100.0);
         }
-        let total = run.total.max(1) as f64;
-        let bar = ProgressBar::new()
+        let failed = self.items.iter().filter(|item| item.status == Status::Failed).count();
+        let (text, tone) = match run.phase {
+            Phase::Ready => ("Ready".into(), None),
+            Phase::Running => (place, None),
+            Phase::Paused => (format!("{place}  ·  Paused"), None),
+            Phase::Stopping => ("Stopping…".into(), None),
+            Phase::Completed => ("Completed".into(), Some(Tone::Success)),
+            Phase::Partly => (format!("Finished, {failed} failed"), Some(Tone::Critical)),
+            Phase::Canceled => ("Canceled".into(), Some(Tone::Caution)),
+        };
+        let done = run.done as f64 + run.part.filter(|_| active).unwrap_or(0.0);
+        let share = (done / run.total.max(1) as f64).clamp(0.0, 1.0);
+        // Inside the card and the frame of the bar.
+        let width = self.content_width() - 34.0 - 2.0;
+        let fill = Border::new()
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .width((width * share).floor())
+            .corner_radius(7.0)
+            // The text has to stay readable on every accent color.
+            .opacity(if self.is_dark { 0.6 } else { 0.4 })
+            .background(tone.map_or(Brush::Theme(ThemeBrush::Accent), |tone| Brush::Solid(tone.color(self.is_dark))))
+            .content(View::empty());
+        // Nothing tells how far the other steps are.
+        let waiting = ProgressBar::new()
             .automation_name("Progress")
             .minimum(0.0)
-            .maximum(total)
-            .value(if active { run.done as f64 + run.part.unwrap_or(0.0) } else { run.done as f64 })
-            // Nothing tells how far the other steps are.
-            .is_indeterminate(run.phase == Phase::Running && run.part.is_none());
-        let progress = stack_spaced(
-            10.0,
-            vec![split_row(title, middle_dim(facts.join("  ·  ")).into()), bar.into()],
+            .maximum(1.0)
+            .value(share)
+            .is_indeterminate(true)
+            .margin(Thickness::new(8.0, 0.0, 8.0, 3.0))
+            .vertical_alignment(VerticalAlignment::Bottom);
+        let waits = run.phase == Phase::Running && run.part.is_none();
+        let layers = [
+            KeyedView::new("fill", fill),
+            KeyedView::new(
+                "text",
+                middle(text).font_weight(FontWeight::SEMI_BOLD).horizontal_alignment(HorizontalAlignment::Center),
+            ),
+        ];
+        let layers = layers.into_iter().chain(waits.then(|| KeyedView::new("waiting", waiting)));
+        well(false, Grid::new().height(HEIGHT - 2.0).keyed_children(layers.collect::<Vec<_>>()))
+    }
+
+    /// Whether the numbers and the buttons have room beside each other.
+    fn one_run_row(&self) -> bool {
+        let numbers = 3.0 * NUMBER_SPACE + 16.0 + NUMBERS.iter().map(|text| layout::text_width(*text)).sum::<f64>();
+        self.content_width() >= numbers + 12.0 + 104.0 + layout::text_width(130.0)
+    }
+
+    /// The numbers of the run and the buttons for it.
+    fn run_row(&self, ctx: &Ctx) -> View {
+        let run = &self.state.run;
+        let active = run.is_active();
+        let time = |seconds: Option<f64>| {
+            seconds.filter(|_| active).map_or_else(|| "--:--:--".into(), format_time)
+        };
+        let fps = run.fps.clone().filter(|_| active).unwrap_or_else(|| "--".into());
+        let [first, second, third] = NUMBERS;
+        let numbers = horizontal(
+            8.0,
+            vec![
+                number("FPS", &fps, first),
+                number("Elapsed", &time(Some(run.clock.seconds())), second),
+                number("ETA", &time(run.left), third),
+            ],
         );
         let main = match run.phase {
             Phase::Running | Phase::Stopping => {
                 command(ctx, Icon::Pause, "Pause", None, run.phase == Phase::Running, Message::Pause(true))
             }
             Phase::Paused => command(ctx, Icon::Play, "Resume", accent_if(true), true, Message::Pause(false)),
-            _ => command(ctx, Icon::Play, "Start", accent_if(true), !self.items.is_empty(), Message::Start),
+            _ => command(ctx, Icon::Play, "Start processing", accent_if(true), !self.items.is_empty(), Message::Start),
         };
-        let mut buttons = Vec::new();
-        if active {
-            buttons.push(command(ctx, Icon::Cancel, "Stop", None, run.phase != Phase::Stopping, Message::Stop));
+        let can_stop = active && run.phase != Phase::Stopping;
+        let buttons = horizontal(
+            8.0,
+            vec![
+                command(ctx, Icon::Cancel, "Stop", None, can_stop, Message::Stop),
+                StackPanel::new().keyed_children([KeyedView::new(format!("{:?}", run.phase), main)]),
+            ],
+        );
+        if self.one_run_row() {
+            split_row(numbers, buttons)
+        } else {
+            stack(vec![numbers, Border::new().horizontal_alignment(HorizontalAlignment::Right).content(buttons)])
         }
-        buttons.push(StackPanel::new().keyed_children([KeyedView::new(format!("{:?}", run.phase), main)]));
-        card(
-            Border::new().min_height(BAR_HEIGHT).vertical_alignment(VerticalAlignment::Center).content(
-                Grid::new()
-                    .columns([GridLength::STAR, GridLength::Auto])
-                    .column_spacing(20.0)
-                    .children((cell(0, progress), cell(1, horizontal(8.0, buttons)))),
-            ),
-        )
     }
-
     // -------------------------------------------------------------- Logs
 
     fn logs_page(&self, ctx: &Ctx) -> View {
@@ -676,7 +740,6 @@ fn heading(text: &str) -> View {
 fn list<T: Copy + PartialEq + 'static>(
     ctx: &Ctx,
     name: &str,
-    width: f64,
     options: Vec<(T, String)>,
     selected: T,
     message: fn(T) -> Message,
@@ -690,7 +753,7 @@ fn list<T: Copy + PartialEq + 'static>(
     let combo = ComboBox::new()
         .automation_id(format!("wheel-{}", values.len()))
         .automation_name(name)
-        .width(width)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
         .items_source(names)
         .selected_index(place)
         .on_selection_changed(ctx.callback(move |index: Option<usize>| {

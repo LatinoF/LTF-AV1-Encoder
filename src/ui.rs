@@ -34,6 +34,26 @@ pub fn is_window_title(title: &str) -> bool {
     title.strip_prefix(APP_NAME).is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
 }
 
+/// Size of the window at the first start: the whole Encoder page, or what the
+/// screen has room for.
+fn first_size() -> WindowSize {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::{
+        HiDpi::GetDpiForSystem,
+        WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW},
+    };
+    static HEIGHT: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| {
+        /// Title bar and some space around the window.
+        const AROUND: f64 = 56.0;
+        let mut area: RECT = unsafe { std::mem::zeroed() };
+        let known = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) } != 0;
+        let scale = f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0;
+        let room = f64::from(area.bottom - area.top) / scale - AROUND;
+        if known { room.clamp(480.0, 800.0).floor() } else { 800.0 }
+    });
+    WindowSize { width: 960.0, height: *HEIGHT }
+}
+
 const DEFAULT_ACCENT: (u8, u8, u8) = (0x28, 0x78, 0xD8);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -360,7 +380,7 @@ impl MainWindow {
             file: 3,
             total: 5,
             done: if done { 5 } else { 2 },
-            part: Some(0.45),
+            part: (wanted != "waiting").then_some(0.45),
             fps: Some("23".into()),
             left: Some(1864.0),
             clock: Clock::stopped_at(9215),
@@ -678,7 +698,7 @@ impl Component for MainWindow {
                 page.unwrap_or(Page::Encoder)
             },
             pane_open: false,
-            window: WindowSize { width: 960.0, height: 600.0 },
+            window: first_size(),
             is_dark: true,
             color_pick: (wanted == "picker").then_some(DEFAULT_ACCENT),
             confirm_reset: wanted == "reset",
@@ -718,9 +738,10 @@ impl Component for MainWindow {
     fn view(&self, _input: &(), context: &mut ViewContext<Self>) -> View {
         context.window_title(WINDOW_TITLE);
         context.on_window_size(context.callback(Message::WindowResized));
+        let first = first_size();
         context.window_visuals(
             WindowVisuals::new()
-                .client_size(960.0, 600.0)
+                .client_size(first.width, first.height)
                 .constraints(WindowConstraints {
                     min_width: Some(760.0),
                     min_height: Some(480.0),

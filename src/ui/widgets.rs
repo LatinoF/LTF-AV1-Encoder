@@ -423,18 +423,21 @@ pub fn switch_if(enabled: bool, name: &str, value: bool, callback: Callback<bool
 pub enum Tone {
     Success,
     Attention,
+    Caution,
     Critical,
     Neutral,
 }
 
 impl Tone {
     /// Fluent system fill color for the theme on screen.
-    fn color(self, dark: bool) -> Color {
+    pub fn color(self, dark: bool) -> Color {
         match (self, dark) {
             (Self::Success, true) => Color::rgb(108, 203, 95),
             (Self::Success, false) => Color::rgb(15, 123, 15),
             (Self::Attention, true) => Color::rgb(96, 205, 255),
             (Self::Attention, false) => Color::rgb(0, 95, 183),
+            (Self::Caution, true) => Color::rgb(252, 215, 92),
+            (Self::Caution, false) => Color::rgb(148, 88, 0),
             (Self::Critical, true) => Color::rgb(255, 153, 164),
             (Self::Critical, false) => Color::rgb(196, 43, 28),
             (Self::Neutral, true) => Color::rgb(160, 160, 160),
@@ -443,23 +446,86 @@ impl Tone {
     }
 }
 
-/// Status as in Windows itself: a small colored symbol and plain text.
-pub fn status_label(icon: Icon, text: &str, tone: Tone, dark: bool) -> View {
-    // A new symbol for each state, since an existing one keeps its color.
+/// Darker area inside a card, for a list or a bar.
+pub fn well(marked: bool, content: impl Into<View>) -> View {
+    Border::new()
+        .background(ThemeBrush::SolidBackground)
+        .border_brush(if marked { ThemeBrush::Accent } else { ThemeBrush::ControlStroke })
+        .border_thickness(1.0)
+        .corner_radius(8.0)
+        .content(content)
+}
+
+/// Title of a card, with a symbol.
+pub fn section(icon: Icon, title: &str) -> View {
     horizontal(
-        6.0,
-        vec![
-            StackPanel::new()
-                .vertical_alignment(VerticalAlignment::Center)
-                .keyed_children([KeyedView::new(
-                    format!("{}-{}-{dark}", icon as usize, tone as usize),
-                    icon_box(14.0, icon.colored(tone.color(dark))),
-                )]),
-            middle_dim(text).into(),
-        ],
+        10.0,
+        vec![small_icon(icon), middle(title).font_size(18.0).font_weight(FontWeight::SEMI_BOLD).into()],
     )
 }
 
+/// Height of a badge and width of the button beside it.
+pub const BADGE: f64 = 32.0;
+
+fn tinted(tone: Tone, strong: bool, dark: bool) -> Border {
+    let Color { r, g, b, .. } = tone.color(dark);
+    Border::new()
+        .height(BADGE)
+        .corner_radius(5.0)
+        .background(Color::argb(if strong { 80 } else { 34 }, r, g, b))
+        .border_brush(Color::argb(if strong { 170 } else { 90 }, r, g, b))
+        .border_thickness(1.0)
+}
+
+/// Status in a box of its color, a `strong` one for what is at work.
+pub fn badge(text: &str, tone: Tone, strong: bool, dark: bool) -> View {
+    tinted(tone, strong, dark).content(
+        middle(text)
+            .font_size(13.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(tone.color(dark))
+            .horizontal_alignment(HorizontalAlignment::Center),
+    )
+}
+
+/// Button that takes something away, in red.
+pub fn remove_button(ctx: &Ctx, label: &str, enabled: bool, dark: bool, msg: Message) -> View {
+    let icon = Icon::Delete.colored(Tone::Critical.color(dark));
+    // A new symbol for each theme, since an existing one keeps its color.
+    let icon = StackPanel::new().keyed_children([KeyedView::new(u64::from(dark), icon_box(16.0, icon))]);
+    tinted(Tone::Critical, false, dark).width(BADGE).opacity(if enabled { 1.0 } else { 0.4 }).content(
+        Button::new()
+            .style(ButtonStyle::Subtle)
+            .is_enabled(enabled)
+            .automation_name(label)
+            .min_width(0.0)
+            .min_height(0.0)
+            .width(BADGE - 2.0)
+            .height(BADGE - 2.0)
+            .on_click(ctx.message(msg))
+            .content(padded(0.0, icon))
+            .tooltip(label),
+    )
+}
+
+/// Space around the text of a `number`.
+pub const NUMBER_SPACE: f64 = 34.0;
+
+/// A value with its name in a box that keeps its width.
+pub fn number(name: &str, value: &str, text: f64) -> View {
+    Border::new()
+        .background(ThemeBrush::CardBackground)
+        .border_brush(ThemeBrush::CardStroke)
+        .border_thickness(1.0)
+        .corner_radius(4.0)
+        .height(32.0)
+        .width(NUMBER_SPACE + layout::text_width(text))
+        .content(
+            Border::new()
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .content(horizontal(6.0, vec![middle_dim(name).into(), middle(value).into()])),
+        )
+}
 /// Input with its name above it.
 pub fn named(name: &str, control: impl Into<View>) -> View {
     stack_spaced(4.0, vec![middle_dim(name).into(), control.into()])
