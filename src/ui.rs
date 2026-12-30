@@ -377,9 +377,13 @@ impl MainWindow {
             .collect();
         self.state.run = Run {
             phase: if done { Phase::Partly } else { Phase::Running },
-            file: 3,
+            file: if wanted == "waiting" { 1 } else { 3 },
             total: 5,
-            done: if done { 5 } else { 2 },
+            done: match wanted {
+                "done" => 5,
+                "waiting" => 0,
+                _ => 2,
+            },
             part: (wanted != "waiting").then_some(0.45),
             fps: Some("23".into()),
             left: Some(1864.0),

@@ -4,7 +4,6 @@ use super::icons::{self, Icon};
 use super::picker::{ColorPicker, PickerInput};
 use super::widgets::*;
 use super::*;
-use crate::accent;
 use crate::commands::format_time;
 use crate::queue::{Status, Vmaf};
 use crate::report::format_size;
@@ -286,28 +285,32 @@ impl MainWindow {
         // Inside the card and the frame of the bar.
         let width = self.content_width() - 34.0 - 2.0;
         let filled = (width * share).floor();
-        let accent = accent::high_contrast_color().unwrap_or_else(|| {
-            let (r, g, b) = AppSettings::parse_accent(&self.settings.accent_color).unwrap_or(DEFAULT_ACCENT);
-            Color::rgb(r, g, b)
-        });
+        let accent = self.high_contrast_color.unwrap_or_else(|| configured_accent(&self.settings));
         // An element keeps its colors, so others make a new one.
-        let paint = |kind: &str, alpha: u8, Color { r, g, b, .. }: Color, left: f64, width: f64| {
+        let paint = |kind: &str, alpha: u8, Color { r, g, b, .. }: Color, width: f64| {
             let look = format!("{kind}-{alpha:02X}{r:02X}{g:02X}{b:02X}");
             let area = Grid::new()
                 .automation_id(look.clone())
                 .horizontal_alignment(HorizontalAlignment::Left)
-                .margin(Thickness::new(left, 0.0, 0.0, 0.0))
                 .width(width);
             KeyedView::new(look, area)
         };
         let mut layers = Vec::new();
-        if matches!(run.phase, Phase::Running | Phase::Stopping) && filled < width {
-            layers.push(paint("sheen", if self.is_dark { 130 } else { 110 }, accent, filled, width - filled));
-        }
         if filled > 0.0 {
             // The text has to stay readable on every accent color.
-            let color = tone.map_or(accent, |tone| tone.color(self.is_dark));
-            layers.push(paint("fade", if self.is_dark { 175 } else { 130 }, color, 0.0, filled));
+            let alpha = match (tone.is_some(), self.is_dark) {
+                (true, true) => 175,
+                (true, false) => 130,
+                (false, true) => 125,
+                (false, false) => 95,
+            };
+            layers.push(paint("fade", alpha, tone.map_or(accent, |tone| tone.color(self.is_dark)), filled));
+        }
+        if matches!(run.phase, Phase::Running | Phase::Stopping) {
+            // The light stays in the filled part. Without one, it goes through
+            // the whole bar to show that the first file is at work.
+            let area = if filled > 0.0 { filled } else { width };
+            layers.push(paint("sheen", if self.is_dark { 150 } else { 120 }, accent, area));
         }
         layers.push(KeyedView::new(
             "text",

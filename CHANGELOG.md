@@ -1,3 +1,7 @@
+## v1.0.5 - 2026-12-30
+- **Type:** patch
+- **Description:** The light of the progress bar moves inside the filled part, and the rest of the bar stays empty.
+
 ## v1.0.4 - 2026-12-30
 - **Type:** patch
 - **Description:** The progress bar is filled with a gradient, with a light moving through the rest while files are processed, as in the Python app.
