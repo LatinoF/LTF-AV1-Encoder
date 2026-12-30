@@ -1,3 +1,8 @@
+## v1.0.6 - 2026-12-31
+- **Type:** patch
+- **Description:** The light of the progress bar goes through the whole bar at the start and then through the part that is not filled yet, as in the Python app, and the percentage is that of the whole run, as the bar.
+- **Notes:** The filled part has one even color, and no longer goes back while a file is finalized or compared.
+
 ## v1.0.5 - 2026-12-30
 - **Type:** patch
 - **Description:** The light of the progress bar moves inside the filled part, and the rest of the bar stays empty.

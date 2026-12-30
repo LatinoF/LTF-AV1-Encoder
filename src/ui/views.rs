@@ -267,9 +267,10 @@ impl MainWindow {
         let run = &self.state.run;
         let active = run.is_active();
         let mut place = format!("File {} of {}", run.file.max(1), run.total);
-        if let Some(part) = run.part.filter(|_| active) {
-            place += &format!("  ·  {:.0}%", part * 100.0);
-        }
+        // Of the whole run, as the bar.
+        let done = run.done as f64 + run.part.filter(|_| active).unwrap_or(0.0);
+        let share = (done / run.total.max(1) as f64).clamp(0.0, if active { 0.99 } else { 1.0 });
+        place += &format!("  ·  {:.0}%", (share * 100.0).floor());
         let failed = self.items.iter().filter(|item| item.status == Status::Failed).count();
         let (text, tone) = match run.phase {
             Phase::Ready => ("Ready".into(), None),
@@ -280,37 +281,37 @@ impl MainWindow {
             Phase::Partly => (format!("Finished, {failed} failed"), Some(Tone::Critical)),
             Phase::Canceled => ("Canceled".into(), Some(Tone::Caution)),
         };
-        let done = run.done as f64 + run.part.filter(|_| active).unwrap_or(0.0);
-        let share = (done / run.total.max(1) as f64).clamp(0.0, 1.0);
         // Inside the card and the frame of the bar.
         let width = self.content_width() - 34.0 - 2.0;
         let filled = (width * share).floor();
         let accent = self.high_contrast_color.unwrap_or_else(|| configured_accent(&self.settings));
-        // An element keeps its colors, so others make a new one.
-        let paint = |kind: &str, alpha: u8, Color { r, g, b, .. }: Color, width: f64| {
-            let look = format!("{kind}-{alpha:02X}{r:02X}{g:02X}{b:02X}");
-            let area = Grid::new()
+        let mut layers = Vec::new();
+        if matches!(run.phase, Phase::Running | Phase::Stopping) {
+            // The light goes through what is not filled yet, and comes from
+            // under the round end of the filled part.
+            let left = (filled - 16.0).max(0.0);
+            let Color { r, g, b, .. } = accent;
+            // An element keeps its color, so another one makes a new element.
+            let look = format!("sheen-{:02X}{r:02X}{g:02X}{b:02X}", if self.is_dark { 120 } else { 105 });
+            let light = Grid::new()
                 .automation_id(look.clone())
                 .horizontal_alignment(HorizontalAlignment::Left)
-                .width(width);
-            KeyedView::new(look, area)
-        };
-        let mut layers = Vec::new();
-        if filled > 0.0 {
-            // The text has to stay readable on every accent color.
-            let alpha = match (tone.is_some(), self.is_dark) {
-                (true, true) => 175,
-                (true, false) => 130,
-                (false, true) => 125,
-                (false, false) => 95,
-            };
-            layers.push(paint("fade", alpha, tone.map_or(accent, |tone| tone.color(self.is_dark)), filled));
+                .margin(Thickness::new(left, 0.0, 0.0, 0.0))
+                .width(width - left);
+            layers.push(KeyedView::new(look, light));
         }
-        if matches!(run.phase, Phase::Running | Phase::Stopping) {
-            // The light stays in the filled part. Without one, it goes through
-            // the whole bar to show that the first file is at work.
-            let area = if filled > 0.0 { filled } else { width };
-            layers.push(paint("sheen", if self.is_dark { 150 } else { 120 }, accent, area));
+        if filled > 0.0 {
+            // Mixed with the ground, so the text stays readable on every color.
+            let (ground, strength) = if self.is_dark { (32.0, 0.7) } else { (243.0, 0.5) };
+            let mix = |part: u8| (f64::from(part) * strength + ground * (1.0 - strength)).round() as u8;
+            let Color { r, g, b, .. } = tone.map_or(accent, |tone| tone.color(self.is_dark));
+            let fill = Border::new()
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .width(filled)
+                .corner_radius(7.0)
+                .background(Color::rgb(mix(r), mix(g), mix(b)))
+                .content(View::empty());
+            layers.push(KeyedView::new("fill", fill));
         }
         layers.push(KeyedView::new(
             "text",

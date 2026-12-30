@@ -435,6 +435,8 @@ impl Queue {
             }
             Event::EncodeTime(index, seconds) => {
                 self.forget_progress();
+                // The steps after it must not take the run back.
+                self.run.part = Some(1.0);
                 self.entry(index, |entry| entry.time = Some(seconds));
             }
             Event::VmafStarted(index) => {
@@ -580,7 +582,7 @@ mod tests {
         queue.set_paused(false);
         assert_eq!((queue.items[0].status, queue.run.phase), (Status::Processing, Phase::Running));
         queue.handle(Event::EncodeTime(0, 2.0));
-        assert_eq!(queue.run.fps, None);
+        assert_eq!((queue.run.part, queue.run.fps.as_deref()), (Some(1.0), None));
         queue.handle(Event::VmafStarted(0));
         assert_eq!(queue.items[0].status, Status::Comparing);
         queue.handle(Event::Vmaf(0, 95.0, 90.0));
