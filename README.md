@@ -30,14 +30,14 @@
 - **Reports**: sizes, times, CRF, and scores of each batch as Markdown.
 - **Your lists**: hide the CRF values and presets you never use.
 - **Fluent design**: light and dark themes, accent colors, icon libraries, and fonts.
-- **Updates** from GitHub releases.
+- **Updates** from GitHub releases, also of ab-av1 and FFmpeg: only what changed is downloaded.
 
 ![Encoding settings](docs/images/encoding.png)
 
 ## Install
 
 1. Download `LTF-AV1-Encoder.zip` from the [latest release](https://github.com/LatinoF/LTF-AV1-Encoder/releases/latest), unpack it where you want to keep the app, and start `LTF-AV1-Encoder.exe`.
-2. Keep the folder `tools` beside the app: it holds [ab-av1](https://github.com/alexheretic/ab-av1) and [FFmpeg](https://ffmpeg.org) with SVT-AV1 and libvmaf. Without it, the app uses the ones on PATH.
+2. Keep the folder `tools` beside the app: it holds [ab-av1](https://github.com/alexheretic/ab-av1) and [FFmpeg](https://ffmpeg.org) with SVT-AV1 and libvmaf. Without it, the app uses the ones on PATH, or downloads them.
 3. Install [MKVToolNix](https://mkvtoolnix.download) and add it to PATH.
 4. It needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) and the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
 

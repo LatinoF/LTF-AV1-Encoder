@@ -1,0 +1,21 @@
+[
+  {
+    "name": "ab-av1",
+    "version": "0.11.7",
+    "link": "https://github.com/LatinoF/LTF-AV1-Encoder/releases/download/v1.0.1/ab-av1-0.11.7.zip",
+    "files": {
+      "ab-av1.exe": "a3a9534d2adecabc4861acf632d0f64741f56e2050d52032a5307bebb4fbdcc9"
+    }
+  },
+  {
+    "name": "FFmpeg",
+    "version": "9.0.2",
+    "link": "https://github.com/LatinoF/LTF-AV1-Encoder/releases/download/v1.0.1/FFmpeg-9.0.2.zip",
+    "files": {
+      "ffmpeg/ffmpeg.exe": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+      "ffmpeg/ffprobe.exe": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+      "ffmpeg/LICENSE": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "ffmpeg/README.txt": "e7db34704804ed8844e837714eebbf843ca0a499555541df9e47fa2cc033dcb1"
+    }
+  }
+]

@@ -2,7 +2,7 @@
 //! wakes up for each event, so nothing has to look for them.
 
 use crate::link::Command;
-use crate::{encode, tray, update};
+use crate::{bundled, encode, tray, update};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -21,6 +21,8 @@ pub enum AppEvent {
     /// Whether the user asked, and what GitHub answered.
     UpdateChecked(bool, Result<Option<update::Release>, String>),
     UpdateReady(Result<PathBuf, String>),
+    /// About ab-av1 and FFmpeg.
+    Tools(bundled::Event),
     /// From the run.
     Encode(encode::Event),
     /// Of a file in the list, by its id.

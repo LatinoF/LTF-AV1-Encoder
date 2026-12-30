@@ -163,6 +163,22 @@ pub fn clean_up(executable: &Path) {
     }
 }
 
+/// The folder the app was unpacked in names its version and has the list of
+/// changes; both follow an update. An app that lies elsewhere has neither.
+pub fn refresh_notes(executable: &Path) {
+    const MARKER: &str = "LTF AV1 Encoder v";
+    let Some(folder) = executable.parent() else { return };
+    let current = format!("{MARKER}{}.nfo", env!("CARGO_PKG_VERSION"));
+    let Ok(files) = std::fs::read_dir(folder) else { return };
+    for file in files.flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if name.starts_with(MARKER) && name.ends_with(".nfo") && name != current {
+            let _ = std::fs::rename(file.path(), folder.join(&current));
+            let _ = std::fs::write(folder.join("CHANGELOG.md"), include_str!("../CHANGELOG.md"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +236,22 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = download(&release, &folder.path().join(ASSET)).unwrap();
         println!("{} {}", release.version, std::fs::metadata(file).unwrap().len());
+    }
+
+    #[test]
+    fn the_marker_and_the_changes_follow_the_version() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = || {
+            let mut names: Vec<_> =
+                std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        refresh_notes(&folder.path().join(ASSET));
+        assert!(names().is_empty());
+        std::fs::write(folder.path().join("LTF AV1 Encoder v0.0.1.nfo"), "").unwrap();
+        refresh_notes(&folder.path().join(ASSET));
+        assert_eq!(names(), ["CHANGELOG.md".into(), format!("LTF AV1 Encoder v{}.nfo", env!("CARGO_PKG_VERSION"))]);
     }
 
     #[test]

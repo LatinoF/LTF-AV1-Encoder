@@ -507,6 +507,9 @@ impl Queue {
     }
 }
 
+/// Of a file that could not be read.
+pub const UNKNOWN: &str = "Unknown";
+
 /// Height of a video, such as 1080p.
 pub fn resolution(path: &Path, control: &Control) -> String {
     let mut command = std::process::Command::new(crate::tools::ffprobe());
@@ -517,7 +520,7 @@ pub fn resolution(path: &Path, control: &Control) -> String {
         .ok()
         .filter(|result| result.code == 0)
         .and_then(|result| commands::parse_height(&result.output));
-    height.map_or("Unknown".into(), |height| format!("{height}p"))
+    height.map_or(UNKNOWN.into(), |height| format!("{height}p"))
 }
 
 #[cfg(test)]
@@ -545,6 +548,8 @@ mod tests {
             mkvpropedit: nothing,
         };
         queue.start(settings, Ok(programs), |_| {}).unwrap();
+        // It works in the same folder as the tests.
+        let _ = queue.active.as_mut().unwrap().thread.take().unwrap().join();
         queue
     }
 

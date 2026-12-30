@@ -31,12 +31,24 @@ fn folder() -> Option<PathBuf> {
     Some(if has_encoder(&beside) { beside } else { folders.find(has_encoder).unwrap_or(beside) })
 }
 
+/// The one beside the app, unless it works with another one. Only that one is
+/// kept current: where the app was built, the folder belongs to the source.
+pub fn own_folder() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok()?.with_file_name("tools");
+    (folder()? == beside).then_some(beside)
+}
+
+/// Whether nothing is missing that comes with the app.
+pub fn are_complete() -> bool {
+    folder().is_some_and(|folder| folder.join(ENCODER).is_file() || on_path(ENCODER).is_some())
+        && ["ffmpeg.exe", "ffprobe.exe"].iter().all(|name| on_path(name).is_some())
+}
+
 /// Puts the FFmpeg of the app first on PATH, since ab-av1 looks for it there.
-/// Call it before any thread starts.
 pub fn prepare() {
     let Some(ffmpeg) = folder().map(|folder| folder.join("ffmpeg")) else { return };
     if let Some(path) = with_bundled(&ffmpeg, &std::env::var_os("PATH").unwrap_or_default()) {
-        // Nothing else runs yet that could read it.
+        // Safe on Windows, also while other threads read it.
         unsafe { std::env::set_var("PATH", path) };
     }
 }
@@ -54,7 +66,7 @@ fn with_bundled(ffmpeg: &Path, path: &std::ffi::OsStr) -> Option<std::ffi::OsStr
     std::env::join_paths(std::iter::once(ffmpeg.to_owned()).chain(others)).ok()
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+pub fn on_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join(name)).find(|file| file.is_file())
 }
 

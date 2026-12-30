@@ -7,7 +7,7 @@ use crate::link::{self, Command, News, State};
 use crate::process::Control;
 use crate::queue::{self, Item, Queue};
 use crate::settings::{self, AppSettings};
-use crate::{instance, log, startup, tools, tray, update};
+use crate::{bundled, instance, log, startup, tools, tray, update};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,6 +52,12 @@ struct Background {
     update: Option<update::Release>,
     /// An update that waits for the end of the run.
     ready: Option<PathBuf>,
+    /// The tools are being looked at or downloaded.
+    fetching: bool,
+    /// The last download of them failed.
+    tools_error: bool,
+    /// Tools that wait for the end of the run.
+    tools_ready: Vec<bundled::Tool>,
 }
 
 thread_local! {
@@ -75,13 +81,10 @@ pub fn run(by_windows: bool) {
         startup::update();
     }
     let open = by_windows && !settings.start_minimized;
-    if settings.check_updates {
-        // After the start, so it never slows it down.
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(5));
-            events::send(AppEvent::UpdateChecked(false, update::check()));
-        });
+    if let Ok(app) = std::env::current_exe() {
+        update::refresh_notes(&app);
     }
+    let check_updates = settings.check_updates;
     let mut background = Background {
         hwnd,
         settings,
@@ -96,12 +99,16 @@ pub fn run(by_windows: bool) {
         opening: None,
         update: None,
         ready: None,
+        fetching: false,
+        tools_error: false,
+        tools_ready: Vec::new(),
     };
     background.show_tray();
     background.queue.log.add("Application Ready.");
     let unread = background.queue.restore(settings::load_queue());
     background.read_resolutions(unread);
     background.saved = background.queue.items.clone();
+    background.look_for_updates(false, check_updates);
     if open {
         background.open();
     }
@@ -259,10 +266,12 @@ impl Background {
                 }
                 self.release_memory_soon();
             }
+            AppEvent::Tools(event) => self.tools_changed(event),
             AppEvent::Encode(event) => {
                 self.queue.handle(event);
                 if !self.queue.run.is_active() {
                     self.state.ask_exit = false;
+                    self.install_tools();
                     if let Some(file) = self.ready.take() {
                         self.state.update_busy = false;
                         self.install_downloaded(&file);
@@ -286,7 +295,7 @@ impl Background {
             Command::CheckUpdate => {
                 if !std::mem::replace(&mut self.state.update_busy, true) {
                     self.state.update_note = "Checking for updates…".into();
-                    std::thread::spawn(|| events::send(AppEvent::UpdateChecked(true, update::check())));
+                    self.look_for_updates(true, true);
                 }
             }
             Command::InstallUpdate => self.install_update(),
@@ -297,6 +306,10 @@ impl Background {
             Command::Remove(id) => self.queue.remove(id),
             Command::RemoveCompleted => self.queue.remove_completed(),
             Command::ClearQueue => self.queue.clear(),
+            Command::Start if self.fetching && !tools::are_complete() => {
+                let text = "ab-av1 and FFmpeg are still being downloaded. Settings, General shows how far it is.";
+                self.state.notice = (self.state.notice.0 + 1, text.into());
+            }
             Command::Start => {
                 let tell = |event| events::send(AppEvent::Encode(event));
                 if let Err(error) = self.queue.start(&self.settings, tools::programs(), tell) {
@@ -456,6 +469,73 @@ impl Background {
         unsafe { DestroyWindow(self.hwnd) };
     }
 
+    /// Looks after the tools, then for a new version of the app.
+    fn look_for_updates(&mut self, asked: bool, app: bool) {
+        let folder = bundled::folder().filter(|_| !self.fetching && self.tools_ready.is_empty());
+        self.fetching |= folder.is_some();
+        std::thread::spawn(move || {
+            if let Some(folder) = folder {
+                bundled::refresh(&folder, |event| events::send(AppEvent::Tools(event)));
+            }
+            if app {
+                if !asked {
+                    // After the start, so it never slows it down.
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                events::send(AppEvent::UpdateChecked(asked, update::check()));
+            }
+        });
+    }
+
+    fn tools_changed(&mut self, event: bundled::Event) {
+        match event {
+            bundled::Event::Progress(note) => {
+                self.state.update_busy = true;
+                self.state.update_note = note;
+            }
+            bundled::Event::Done(result) => {
+                self.fetching = false;
+                self.tools_error = result.is_err();
+                match result {
+                    Ok(tools) if tools.is_empty() => {}
+                    Ok(tools) => {
+                        self.tools_ready = tools;
+                        if self.queue.run.is_active() {
+                            self.state.update_note = "New tools will be installed when all files are done".into();
+                        } else {
+                            self.install_tools();
+                        }
+                    }
+                    Err(error) => {
+                        self.state.update_busy = false;
+                        self.queue.log.add(&error);
+                        self.state.update_note = error;
+                    }
+                }
+                self.release_memory_soon();
+            }
+        }
+    }
+
+    /// Puts downloaded tools in place. Nothing may run with them.
+    fn install_tools(&mut self) {
+        let tools = std::mem::take(&mut self.tools_ready);
+        let Some(folder) = bundled::folder().filter(|_| !tools.is_empty()) else { return };
+        self.state.update_busy = false;
+        for tool in tools {
+            let note = match tool.install(&folder) {
+                Ok(()) => format!("{tool} was installed"),
+                Err(error) => error,
+            };
+            self.queue.log.add(&note);
+            self.state.update_note = note;
+        }
+        tools::prepare();
+        // Files that were added while there was nothing to read them with.
+        let unknown = self.queue.items.iter().filter(|item| item.resolution == queue::UNKNOWN);
+        self.read_resolutions(unknown.map(|item| (item.id, item.path.clone())).collect());
+    }
+
     fn update_checked(&mut self, asked: bool, result: Result<Option<update::Release>, String>) {
         self.state.update_busy = false;
         match result {
@@ -471,7 +551,7 @@ impl Background {
                 self.update = None;
                 self.state.update = None;
                 // Nobody asked, so nothing to answer.
-                if asked {
+                if asked && !self.tools_error {
                     self.state.update_note = "You have the latest version".into();
                 }
             }

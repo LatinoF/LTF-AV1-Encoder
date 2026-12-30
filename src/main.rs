@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod accent;
 mod background;
+mod bundled;
 mod clipboard;
 mod color;
 mod commands;
@@ -94,7 +95,6 @@ fn main() {
             update::clean_up(&executable);
         }
         if instance::runs_in_background() {
-            // Before any thread that could read it.
             tools::prepare();
             background::run(std::env::args().any(|argument| argument == startup::ARGUMENT));
             return;
