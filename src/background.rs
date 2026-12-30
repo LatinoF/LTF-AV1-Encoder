@@ -306,14 +306,13 @@ impl Background {
             Command::Remove(id) => self.queue.remove(id),
             Command::RemoveCompleted => self.queue.remove_completed(),
             Command::ClearQueue => self.queue.clear(),
-            Command::Start if self.fetching && !tools::are_complete() => {
-                let text = "ab-av1 and FFmpeg are still being downloaded. Settings, General shows how far it is.";
-                self.state.notice = (self.state.notice.0 + 1, text.into());
+            Command::Start if !tools::are_complete() && self.fetch_tools() => {
+                self.notify("The encoding tools are still being downloaded. Settings, General shows how far it is.");
             }
             Command::Start => {
                 let tell = |event| events::send(AppEvent::Encode(event));
                 if let Err(error) = self.queue.start(&self.settings, tools::programs(), tell) {
-                    self.state.notice = (self.state.notice.0 + 1, error);
+                    self.notify(&error);
                 }
             }
             Command::Pause(paused) => self.queue.set_paused(paused),
@@ -469,6 +468,19 @@ impl Background {
         unsafe { DestroyWindow(self.hwnd) };
     }
 
+    fn notify(&mut self, text: &str) {
+        self.state.notice = (self.state.notice.0 + 1, text.into());
+    }
+
+    /// Tries again after a failed download. False if the app does not look
+    /// after its tools.
+    fn fetch_tools(&mut self) -> bool {
+        if !self.fetching {
+            self.look_for_updates(false, false);
+        }
+        self.fetching
+    }
+
     /// Looks after the tools, then for a new version of the app.
     fn look_for_updates(&mut self, asked: bool, app: bool) {
         let folder = bundled::folder().filter(|_| !self.fetching && self.tools_ready.is_empty());
@@ -509,6 +521,9 @@ impl Background {
                     Err(error) => {
                         self.state.update_busy = false;
                         self.queue.log.add(&error);
+                        if !tools::are_complete() {
+                            self.notify(&error);
+                        }
                         self.state.update_note = error;
                     }
                 }

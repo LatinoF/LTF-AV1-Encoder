@@ -21,7 +21,7 @@ pub enum AppEvent {
     /// Whether the user asked, and what GitHub answered.
     UpdateChecked(bool, Result<Option<update::Release>, String>),
     UpdateReady(Result<PathBuf, String>),
-    /// About ab-av1 and FFmpeg.
+    /// About the programs that come with the app.
     Tools(bundled::Event),
     /// From the run.
     Encode(encode::Event),

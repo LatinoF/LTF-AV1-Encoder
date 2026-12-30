@@ -1,4 +1,4 @@
-//! Keeps ab-av1 and FFmpeg beside the app at the versions it was made for.
+//! Keeps ab-av1, FFmpeg, and MKVToolNix beside the app at the versions it was made for.
 //! `assets/tools.json` names them with the SHA-256 of each file and a package
 //! on GitHub. Only what is missing or of another version is downloaded, so an
 //! update of the app brings its tools along, and the app also works when it
@@ -71,8 +71,9 @@ impl std::fmt::Display for Tool {
 }
 
 impl Tool {
+    /// What has to be there for it to work.
     fn programs(&self) -> impl Iterator<Item = (&String, &String)> {
-        self.files.iter().filter(|(file, _)| file.ends_with(".exe"))
+        self.files.iter().filter(|(file, _)| file.ends_with(".exe") || file.ends_with(".dll"))
     }
 
     fn staging(&self, folder: &Path) -> PathBuf {
@@ -80,13 +81,7 @@ impl Tool {
     }
 
     fn is_wanted(&self, folder: &Path) -> bool {
-        let there = self.programs().filter(|(file, _)| folder.join(file).is_file()).count();
-        if there == 0 {
-            // Someone who has it on PATH needs no second one.
-            let on_path = |file: &String| tools::on_path(file.rsplit('/').next().unwrap_or(file)).is_some();
-            return !self.programs().all(|(file, _)| on_path(file));
-        }
-        if there < self.programs().count() {
+        if !self.programs().all(|(file, _)| folder.join(file).is_file()) {
             return true;
         }
         if read_record(folder).get(&self.name) == Some(&self.version) {
@@ -135,31 +130,10 @@ impl Tool {
         let unsaved = |_| format!("Cannot save {self} next to the app");
         fs::create_dir_all(staging).map_err(unsaved)?;
         let package = staging.join("package.zip");
-        progress(0);
-        let mut answer = reqwest::blocking::Client::builder()
-            .user_agent(concat!("LTF AV1 Encoder/", env!("CARGO_PKG_VERSION")))
-            .timeout(PATIENCE)
-            .build()
-            .and_then(|client| client.get(self.link()).send())
-            .and_then(reqwest::blocking::Response::error_for_status)
-            .map_err(|_| format!("Cannot download {self}"))?;
-        let size = answer.content_length().unwrap_or(0).max(1);
-        let mut file = File::create(&package).map_err(unsaved)?;
-        let (mut buffer, mut done, mut shown) = (vec![0; 256 * 1024], 0, 0);
-        loop {
-            let count = answer.read(&mut buffer).map_err(|_| format!("The download of {self} was interrupted"))?;
-            if count == 0 {
-                break;
-            }
-            file.write_all(&buffer[..count]).map_err(unsaved)?;
-            done += count as u64;
-            let percent = (done * 100 / size).min(100);
-            if percent != shown {
-                shown = percent;
-                progress(percent);
-            }
-        }
-        drop(file);
+        download(&self.link(), &package, &self.to_string(), |percent| {
+            progress(percent);
+            true
+        })?;
         let damaged = || format!("The download of {self} is damaged; nothing was changed");
         let mut archive =
             File::open(&package).ok().and_then(|file| zip::ZipArchive::new(file).ok()).ok_or_else(damaged)?;
@@ -219,6 +193,39 @@ impl Tool {
     }
 }
 
+/// Saves what a link leads to. `progress` hears each percent and returns
+/// false to give up.
+pub fn download(link: &str, target: &Path, name: &str, progress: impl Fn(u64) -> bool) -> Result<(), String> {
+    let interrupted = || format!("The download of {name} was interrupted");
+    let unsaved = |_| format!("Cannot save the download of {name}");
+    progress(0);
+    let mut answer = reqwest::blocking::Client::builder()
+        .user_agent(concat!("LTF AV1 Encoder/", env!("CARGO_PKG_VERSION")))
+        .timeout(PATIENCE)
+        .build()
+        .and_then(|client| client.get(link).send())
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|_| format!("Cannot download {name}"))?;
+    let size = answer.content_length().unwrap_or(0).max(1);
+    let mut file = File::create(target).map_err(unsaved)?;
+    let (mut buffer, mut done, mut shown) = (vec![0; 256 * 1024], 0, 0);
+    loop {
+        let count = answer.read(&mut buffer).map_err(|_| interrupted())?;
+        if count == 0 {
+            return Ok(());
+        }
+        file.write_all(&buffer[..count]).map_err(unsaved)?;
+        done += count as u64;
+        let percent = (done * 100 / size).min(100);
+        if percent != shown {
+            shown = percent;
+            if !progress(percent) {
+                return Err(interrupted());
+            }
+        }
+    }
+}
+
 fn old(file: &Path) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(".old");
@@ -229,7 +236,7 @@ fn read_record(folder: &Path) -> BTreeMap<String, String> {
     fs::read(folder.join(RECORD)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
-fn hash_of(file: &Path) -> Option<String> {
+pub fn hash_of(file: &Path) -> Option<String> {
     let mut file = File::open(file).ok()?;
     let mut context = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buffer = vec![0; 1024 * 1024];
@@ -268,7 +275,7 @@ mod tests {
     #[test]
     fn the_list_is_complete() {
         let tools = list();
-        assert_eq!(tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["ab-av1", "FFmpeg"]);
+        assert_eq!(tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["ab-av1", "FFmpeg", "MKVToolNix"]);
         for tool in tools {
             assert!(tool.link.starts_with("https://github.com/LatinoF/LTF-AV1-Encoder/releases/download/v"));
             assert!(tool.link.ends_with(&format!("/{}-{}.zip", tool.name, tool.version)));

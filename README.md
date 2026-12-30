@@ -30,16 +30,15 @@
 - **Reports**: sizes, times, CRF, and scores of each batch as Markdown.
 - **Your lists**: hide the CRF values and presets you never use.
 - **Fluent design**: light and dark themes, accent colors, icon libraries, and fonts.
-- **Updates** from GitHub releases, also of ab-av1 and FFmpeg: only what changed is downloaded.
+- **Updates** from GitHub releases, also of the tools it uses: only what changed is downloaded.
 
 ![Encoding settings](docs/images/encoding.png)
 
 ## Install
 
-1. Download `LTF-AV1-Encoder.zip` from the [latest release](https://github.com/LatinoF/LTF-AV1-Encoder/releases/latest), unpack it where you want to keep the app, and start `LTF-AV1-Encoder.exe`.
-2. Keep the folder `tools` beside the app: it holds [ab-av1](https://github.com/alexheretic/ab-av1) and [FFmpeg](https://ffmpeg.org) with SVT-AV1 and libvmaf. Without it, the app uses the ones on PATH, or downloads them.
-3. Install [MKVToolNix](https://mkvtoolnix.download) and add it to PATH.
-4. It needs the [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) and the [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+Download `LTF-AV1-Encoder.exe` from the [latest release](https://github.com/LatinoF/LTF-AV1-Encoder/releases/latest), put it in a folder of its own, and start it. Nothing else has to be installed: at the first start, the app downloads what it needs by itself, about 200 MB of tools into the folder `tools` beside it, and the Windows App Runtime of Microsoft if Windows does not have it yet.
+
+`LTF-AV1-Encoder.zip` has the tools in it already.
 
 New versions can be installed from **Settings > General**, or automatically.
 
@@ -49,8 +48,8 @@ New versions can be installed from **Settings > General**, or automatically.
 cargo build --release --target x86_64-pc-windows-msvc
 ```
 
-This needs Rust with the `x86_64-pc-windows-msvc` target, Visual C++ Build Tools, and the Windows SDK. FFmpeg is not in the repository: put `ffmpeg.exe` and `ffprobe.exe` of a [full build](https://www.gyan.dev/ffmpeg/builds/) in `tools\ffmpeg`, or have them on PATH.
+This needs Rust with the `x86_64-pc-windows-msvc` target, Visual C++ Build Tools, and the Windows SDK. The larger tools are not in the repository: put `ffmpeg.exe` and `ffprobe.exe` in `tools\ffmpeg`, and `mkvmerge.exe`, `mkvextract.exe`, and `mkvpropedit.exe` in `tools\mkvtoolnix`, or have them on PATH.
 
 ## License
 
-[MIT](LICENSE). Bundled fonts and icons keep their own licenses, listed in [`assets/licenses`](assets/licenses). So do the bundled programs: `ab-av1` is under MIT, and the FFmpeg build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) in the release is under GPL v3, with its license and a link to its source in `tools\ffmpeg`. The vendored `windows-reactor` crate is under MIT or Apache 2.0.
+[MIT](LICENSE). Bundled fonts and icons keep their own licenses, listed in [`assets/licenses`](assets/licenses). So do the programs it downloads, each with its license beside it: [ab-av1](https://github.com/alexheretic/ab-av1) is under MIT, the [FFmpeg](https://ffmpeg.org) build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) under GPL v3, and [MKVToolNix](https://mkvtoolnix.download) ([source](https://mkvtoolnix.download/source.html)) under GPL v2. The vendored `windows-reactor` crate is under MIT or Apache 2.0.

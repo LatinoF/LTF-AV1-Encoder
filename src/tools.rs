@@ -1,5 +1,5 @@
-//! The programs the app works with. ab-av1 and FFmpeg come with the app, in
-//! the folder `tools` beside it; MKVToolNix is found through PATH.
+//! The programs the app works with: ab-av1, FFmpeg, and MKVToolNix, in the
+//! folder `tools` beside it. PATH is only asked for one that is not there yet.
 
 use std::path::{Path, PathBuf};
 
@@ -38,10 +38,11 @@ pub fn own_folder() -> Option<PathBuf> {
     (folder()? == beside).then_some(beside)
 }
 
-/// Whether nothing is missing that comes with the app.
+/// Whether no program is missing.
 pub fn are_complete() -> bool {
-    folder().is_some_and(|folder| folder.join(ENCODER).is_file() || on_path(ENCODER).is_some())
-        && ["ffmpeg.exe", "ffprobe.exe"].iter().all(|name| on_path(name).is_some())
+    [ENCODER, "ffmpeg/ffmpeg.exe", "ffmpeg/ffprobe.exe", "mkvtoolnix/mkvmerge.exe", "mkvtoolnix/mkvextract.exe", "mkvtoolnix/mkvpropedit.exe"]
+        .iter()
+        .all(|place| find(place).is_some())
 }
 
 /// Puts the FFmpeg of the app first on PATH, since ab-av1 looks for it there.
@@ -66,32 +67,38 @@ fn with_bundled(ffmpeg: &Path, path: &std::ffi::OsStr) -> Option<std::ffi::OsStr
     std::env::join_paths(std::iter::once(ffmpeg.to_owned()).chain(others)).ok()
 }
 
-pub fn on_path(name: &str) -> Option<PathBuf> {
+fn on_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join(name)).find(|file| file.is_file())
 }
 
-/// Its place, or only its name, so that the error can say what is missing.
-fn locate(name: &str) -> PathBuf {
-    on_path(name).unwrap_or_else(|| name.into())
+/// A program by its place in the folder of the tools.
+fn find(place: &str) -> Option<PathBuf> {
+    let own = folder().map(|folder| place.split('/').fold(folder, |path, part| path.join(part)));
+    own.filter(|file| file.is_file()).or_else(|| on_path(name_of(place)))
+}
+
+fn name_of(place: &str) -> &str {
+    place.rsplit('/').next().unwrap_or(place)
+}
+
+/// Its file, or only its name, so that the error can say what is missing.
+fn locate(place: &str) -> PathBuf {
+    find(place).unwrap_or_else(|| name_of(place).into())
 }
 
 pub fn ffprobe() -> PathBuf {
-    locate("ffprobe.exe")
+    locate("ffmpeg/ffprobe.exe")
 }
 
 /// Everything a run needs, or what is missing.
 pub fn programs() -> Result<Programs, String> {
-    let bundled = folder().map(|folder| folder.join(ENCODER));
-    let encoder = bundled.clone().filter(|file| file.is_file()).or_else(|| on_path(ENCODER)).ok_or_else(|| {
-        format!("ab-av1 was not found: {}", bundled.unwrap_or_else(|| ENCODER.into()).display())
-    })?;
     Ok(Programs {
-        encoder,
-        ffmpeg: locate("ffmpeg.exe"),
+        encoder: find(ENCODER).ok_or("ab-av1 was not found. \"Check now\" in Settings, General downloads it.")?,
+        ffmpeg: locate("ffmpeg/ffmpeg.exe"),
         ffprobe: ffprobe(),
-        mkvmerge: locate("mkvmerge.exe"),
-        mkvextract: locate("mkvextract.exe"),
-        mkvpropedit: locate("mkvpropedit.exe"),
+        mkvmerge: locate("mkvtoolnix/mkvmerge.exe"),
+        mkvextract: locate("mkvtoolnix/mkvextract.exe"),
+        mkvpropedit: locate("mkvtoolnix/mkvpropedit.exe"),
     })
 }
 

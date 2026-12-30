@@ -1,3 +1,8 @@
+## v1.0.2 - 2026-12-30
+- **Type:** patch
+- **Description:** Nothing has to be installed any more: the app also downloads MKVToolNix and the Windows App Runtime by itself, and no longer needs the Visual C++ Redistributable.
+- **Notes:** It always uses its own copies of the tools, also when others are on PATH.
+
 ## v1.0.1 - 2026-12-30
 - **Type:** patch
 - **Description:** Updates also bring new versions of ab-av1 and FFmpeg: only what changed is downloaded, checked, and installed when no file is being encoded.

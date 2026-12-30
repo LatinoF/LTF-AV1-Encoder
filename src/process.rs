@@ -234,10 +234,9 @@ impl Control {
             .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED)
             .spawn()
             .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound if program.starts_with("mkv") => {
-                    format!("{program} was not found. Install MKVToolNix and add it to PATH.")
+                std::io::ErrorKind::NotFound => {
+                    format!("{program} was not found. \"Check now\" in Settings, General downloads it.")
                 }
-                std::io::ErrorKind::NotFound => format!("{program} was not found."),
                 _ => format!("{program} could not start: {error}"),
             })?;
         let process = child.as_raw_handle() as HANDLE;
@@ -414,7 +413,7 @@ mod tests {
         let result = Control::default().run(Command::new("mkvnothing.exe"), None);
         assert_eq!(
             result.err(),
-            Some("mkvnothing was not found. Install MKVToolNix and add it to PATH.".into())
+            Some("mkvnothing was not found. \"Check now\" in Settings, General downloads it.".into())
         );
     }
 

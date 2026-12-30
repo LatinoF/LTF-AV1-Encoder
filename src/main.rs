@@ -16,6 +16,7 @@ mod old;
 mod process;
 mod queue;
 mod report;
+mod runtime;
 mod settings;
 mod startup;
 mod streams;
@@ -103,6 +104,11 @@ fn main() {
             return;
         }
         log::join();
+    }
+    if !runtime::ensure() {
+        // Without a window, nobody would know that the rest still runs.
+        link::send(link::background(), &link::Command::Exit);
+        return;
     }
     if let Some(last) = window_state::load() {
         windows_reactor::set_window_placement(last.left, last.top, last.right, last.bottom, last.maximized);

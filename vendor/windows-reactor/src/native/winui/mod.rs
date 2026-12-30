@@ -29,6 +29,7 @@ pub use bindings::*;
 mod app_shim;
 pub use app_shim::*;
 mod bootstrap;
+pub use bootstrap::is_runtime_installed;
 mod content_dialog;
 #[cfg(feature = "test")]
 pub(crate) use content_dialog::LiveContentDialogState;

@@ -3,3 +3,4 @@
 *.log
 *.nfo
 /tools/ffmpeg/*.exe
+/tools/mkvtoolnix/*.exe

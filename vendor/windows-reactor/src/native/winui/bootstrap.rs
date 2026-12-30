@@ -21,9 +21,20 @@ pub fn bootstrap() -> Result<()> {
     Ok(())
 }
 
-unsafe fn bootstrap_inner() -> Result<()> {
+/// Whether the framework package is there, in a version that is new enough.
+pub fn is_runtime_installed() -> bool {
     let mut dependency_id: PWSTR = PWSTR::null();
-    let hr = unsafe {
+    unsafe {
+        let result = find_framework(&mut dependency_id);
+        if !dependency_id.0.is_null() {
+            let _ = HeapFree(GetProcessHeap(), 0, dependency_id.0 as *mut std::ffi::c_void);
+        }
+        result.is_ok()
+    }
+}
+
+unsafe fn find_framework(dependency_id: &mut PWSTR) -> HRESULT {
+    unsafe {
         TryCreatePackageDependency(
             std::ptr::null_mut(),
             FRAMEWORK_FAMILY,
@@ -36,9 +47,14 @@ unsafe fn bootstrap_inner() -> Result<()> {
             PACKAGE_DEPENDENCY_LIFETIME_KIND_PROCESS,
             PCWSTR::null(),
             0,
-            &mut dependency_id,
+            dependency_id,
         )
-    };
+    }
+}
+
+unsafe fn bootstrap_inner() -> Result<()> {
+    let mut dependency_id: PWSTR = PWSTR::null();
+    let hr = unsafe { find_framework(&mut dependency_id) };
 
     if hr == STATEREPOSITORY_E_DEPENDENCY_NOT_RESOLVED {
         show_install_dialog();
