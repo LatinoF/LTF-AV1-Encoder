@@ -1,3 +1,8 @@
+## v1.0.4 - 2026-12-30
+- **Type:** patch
+- **Description:** The progress bar is filled with a gradient, with a light moving through the rest while files are processed, as in the Python app.
+- **Notes:** General is the first tab in Settings, and the CRF and preset options stay in two columns in small windows.
+
 ## v1.0.3 - 2026-12-30
 - **Type:** patch
 - **Description:** The Encoder page has the layout of the Python app again: files with colored status, encoding settings in two columns, a large progress bar, and FPS, elapsed time, and ETA always in view.

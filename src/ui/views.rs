@@ -4,14 +4,15 @@ use super::icons::{self, Icon};
 use super::picker::{ColorPicker, PickerInput};
 use super::widgets::*;
 use super::*;
+use crate::accent;
 use crate::commands::format_time;
 use crate::queue::{Status, Vmaf};
 use crate::report::format_size;
 
 /// Name, symbol, and text width of the tabs in Settings.
 pub(super) const SETTINGS_TABS: [(&str, Icon, f64); 4] = [
-    ("Encoding", Icon::Film, 57.0),
     ("General", Icon::Tune, 48.0),
+    ("Encoding", Icon::Film, 57.0),
     ("Customization", Icon::Palette, 89.0),
     ("Data", Icon::Database, 29.0),
 ];
@@ -187,11 +188,10 @@ impl MainWindow {
             )
     }
 
-    /// Whether both lists have room beside each other.
+    /// Whether two lists go beside each other, which they do unless the open
+    /// navigation leaves too little of a small window.
     fn two_columns(&self) -> bool {
-        // Longest entry and its box.
-        let column = layout::text_width(222.0) + 50.0;
-        self.content_width() - 34.0 >= 2.0 * column + COLUMN_SPACE
+        self.content_width() >= 480.0
     }
 
     /// The choices for the next run.
@@ -285,35 +285,36 @@ impl MainWindow {
         let share = (done / run.total.max(1) as f64).clamp(0.0, 1.0);
         // Inside the card and the frame of the bar.
         let width = self.content_width() - 34.0 - 2.0;
-        let fill = Border::new()
-            .horizontal_alignment(HorizontalAlignment::Left)
-            .width((width * share).floor())
-            .corner_radius(7.0)
+        let filled = (width * share).floor();
+        let accent = accent::high_contrast_color().unwrap_or_else(|| {
+            let (r, g, b) = AppSettings::parse_accent(&self.settings.accent_color).unwrap_or(DEFAULT_ACCENT);
+            Color::rgb(r, g, b)
+        });
+        // An element keeps its colors, so others make a new one.
+        let paint = |kind: &str, alpha: u8, Color { r, g, b, .. }: Color, left: f64, width: f64| {
+            let look = format!("{kind}-{alpha:02X}{r:02X}{g:02X}{b:02X}");
+            let area = Grid::new()
+                .automation_id(look.clone())
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .margin(Thickness::new(left, 0.0, 0.0, 0.0))
+                .width(width);
+            KeyedView::new(look, area)
+        };
+        let mut layers = Vec::new();
+        if matches!(run.phase, Phase::Running | Phase::Stopping) && filled < width {
+            layers.push(paint("sheen", if self.is_dark { 130 } else { 110 }, accent, filled, width - filled));
+        }
+        if filled > 0.0 {
             // The text has to stay readable on every accent color.
-            .opacity(if self.is_dark { 0.6 } else { 0.4 })
-            .background(tone.map_or(Brush::Theme(ThemeBrush::Accent), |tone| Brush::Solid(tone.color(self.is_dark))))
-            .content(View::empty());
-        // Nothing tells how far the other steps are.
-        let waiting = ProgressBar::new()
-            .automation_name("Progress")
-            .minimum(0.0)
-            .maximum(1.0)
-            .value(share)
-            .is_indeterminate(true)
-            .margin(Thickness::new(8.0, 0.0, 8.0, 3.0))
-            .vertical_alignment(VerticalAlignment::Bottom);
-        let waits = run.phase == Phase::Running && run.part.is_none();
-        let layers = [
-            KeyedView::new("fill", fill),
-            KeyedView::new(
-                "text",
-                middle(text).font_weight(FontWeight::SEMI_BOLD).horizontal_alignment(HorizontalAlignment::Center),
-            ),
-        ];
-        let layers = layers.into_iter().chain(waits.then(|| KeyedView::new("waiting", waiting)));
-        well(false, Grid::new().height(HEIGHT - 2.0).keyed_children(layers.collect::<Vec<_>>()))
+            let color = tone.map_or(accent, |tone| tone.color(self.is_dark));
+            layers.push(paint("fade", if self.is_dark { 175 } else { 130 }, color, 0.0, filled));
+        }
+        layers.push(KeyedView::new(
+            "text",
+            middle(text).font_weight(FontWeight::SEMI_BOLD).horizontal_alignment(HorizontalAlignment::Center),
+        ));
+        well(false, Grid::new().height(HEIGHT - 2.0).keyed_children(layers))
     }
-
     /// Whether the numbers and the buttons have room beside each other.
     fn one_run_row(&self) -> bool {
         let numbers = 3.0 * NUMBER_SPACE + 16.0 + NUMBERS.iter().map(|text| layout::text_width(*text)).sum::<f64>();
@@ -439,45 +440,67 @@ impl MainWindow {
 
     fn encoding_tab(&self, ctx: &Ctx) -> View {
         let settings = &self.settings;
-        let row = |name: String, shown: bool, enabled: bool, message: Callback<bool>| {
-            let switch = switch_if(enabled, &name, shown, message);
-            split_row(middle(name).into(), switch)
+        let row = |name: String, tip: &str, shown: bool, enabled: bool, message: Callback<bool>| {
+            // A long name may take two lines in a narrow window.
+            let text = TextBlock::new()
+                .text(&name)
+                .text_wrapping(TextWrapping::Wrap)
+                .vertical_alignment(VerticalAlignment::Center)
+                .tooltip(tip);
+            // A switch is higher than what can be seen of it.
+            Border::new().margin(Thickness::new(0.0, -4.0, 0.0, -4.0)).content(
+                Grid::new()
+                    .columns([GridLength::Auto, GridLength::STAR])
+                    .column_spacing(12.0)
+                    .children((cell(0, switch_if(enabled, &name, shown, message)), cell(1, text))),
+            )
+        };
+        let options = |name: &str, rows: Vec<View>| {
+            card(stack_spaced(CARD_GAP, vec![title(name).into(), stack_spaced(0.0, rows)]))
         };
         let shown = settings.crf_values();
-        let mut crf = vec![
-            heading("CRF values to choose from"),
-            row(
-                "Auto · searches the CRF of each file".into(),
-                settings.show_auto_crf,
-                true,
-                ctx.callback(Message::ShowAutoCrf),
-            ),
-        ];
+        let mut crf = vec![row(
+            "Auto".into(),
+            "Searches the CRF of each file",
+            settings.show_auto_crf,
+            true,
+            ctx.callback(Message::ShowAutoCrf),
+        )];
         crf.extend(settings::CRF_VALUES.map(|value| {
             let is_shown = shown.contains(&value);
             // One has to stay.
             let enabled = !is_shown || shown.len() > 1;
-            row(crf_name(value), is_shown, enabled, ctx.callback(move |shown| Message::ShowCrf(value, shown)))
+            let message = ctx.callback(move |shown| Message::ShowCrf(value, shown));
+            row(crf_name(value), "Show in the CRF list", is_shown, enabled, message)
         }));
         let shown = settings.presets();
-        let mut presets = vec![heading("Presets to choose from")];
-        presets.extend((0..crate::commands::PRESETS).map(|value| {
+        let presets = (0..crate::commands::PRESETS).map(|value| {
             let is_shown = shown.contains(&value);
             let enabled = !is_shown || shown.len() > 1;
-            row(preset_name(value), is_shown, enabled, ctx.callback(move |shown| Message::ShowPreset(value, shown)))
-        }));
-        let report = switch("Generate report", settings.report, ctx.callback(Message::SetReport));
-        let most = if self.content_width() < 2.0 * (layout::text_width(230.0) + 90.0) { 1 } else { 2 };
-        stack(vec![
-            setting("Generate report", report),
-            columns(
-                self.content_width(),
-                most,
-                vec![card(stack_spaced(4.0, crf)), card(stack_spaced(4.0, presets))],
-            ),
-        ])
+            let message = ctx.callback(move |shown| Message::ShowPreset(value, shown));
+            row(preset_name(value), "Show in the preset list", is_shown, enabled, message)
+        });
+        let lists = [options("CRF options", crf), options("Preset options", presets.collect())];
+        let lists = if self.two_columns() {
+            // The names of the presets are longer.
+            Grid::new()
+                .columns([GridLength::Star(5.0), GridLength::Star(6.0)])
+                .column_spacing(CARD_GAP)
+                .keyed_children(lists.into_iter().enumerate().map(|(index, list)| {
+                    KeyedView::new(index as u64, Border::new().grid_column(index as i32).content(list))
+                }))
+        } else {
+            stack(lists.into())
+        };
+        let report = row(
+            "Generate report".into(),
+            "Creates a Markdown report with a comparison when processing finishes",
+            settings.report,
+            true,
+            ctx.callback(Message::SetReport),
+        );
+        stack(vec![card(report), lists])
     }
-
     fn general_settings(&self, ctx: &Ctx) -> View {
         let settings = &self.settings;
         let row = |name: &str, value: bool, message: fn(bool) -> Message| {
@@ -728,12 +751,6 @@ fn crf_name(crf: u8) -> String {
 
 fn preset_name(preset: u8) -> String {
     format!("{preset} · {}", PRESET_NAMES.get(usize::from(preset)).copied().unwrap_or_default())
-}
-
-fn heading(text: &str) -> View {
-    Border::new()
-        .padding(Thickness::new(0.0, 0.0, 0.0, 4.0))
-        .content(middle(text).font_weight(FontWeight::SEMI_BOLD))
 }
 
 /// List of values with their names. The mouse wheel goes through them too.

@@ -456,11 +456,16 @@ pub fn well(marked: bool, content: impl Into<View>) -> View {
         .content(content)
 }
 
+/// Title of a card.
+pub fn title(text: &str) -> TextBlock {
+    middle(text).font_size(18.0).font_weight(FontWeight::SEMI_BOLD)
+}
+
 /// Title of a card, with a symbol.
-pub fn section(icon: Icon, title: &str) -> View {
+pub fn section(icon: Icon, name: &str) -> View {
     horizontal(
         10.0,
-        vec![small_icon(icon), middle(title).font_size(18.0).font_weight(FontWeight::SEMI_BOLD).into()],
+        vec![small_icon(icon), title(name).into()],
     )
 }
 

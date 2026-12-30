@@ -1978,6 +1978,37 @@ fn tint_icon(element: &FrameworkElement, color: &str) -> windows_core::Result<()
     }
 }
 
+/// Fill an empty grid with a color that gets stronger to the right, or with a
+/// soft light of that color that moves through it again and again.
+fn paint_gradient(element: &FrameworkElement, color: &str, moves: bool) -> windows_core::Result<()> {
+    if color.len() != 8 || !color.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    let (alpha, rgb) = color.split_at(2);
+    let content = if moves {
+        // The brush measures in shares of the area, so any width will do.
+        let animate = |property: &str, from: f64, to: f64| {
+            format!(
+                r#"<PointAnimation Storyboard.TargetName="light" Storyboard.TargetProperty="{property}" From="{from},0" To="{to},0" Duration="0:0:1.8" EnableDependentAnimation="True"/>"#
+            )
+        };
+        format!(
+            r##"<Rectangle.Fill><LinearGradientBrush x:Name="light" StartPoint="-0.56,0" EndPoint="0,0"><GradientStop Color="#00{rgb}" Offset="0"/><GradientStop Color="#{alpha}{rgb}" Offset="0.5"/><GradientStop Color="#00{rgb}" Offset="1"/></LinearGradientBrush></Rectangle.Fill><Rectangle.Triggers><EventTrigger><BeginStoryboard><Storyboard RepeatBehavior="Forever">{}{}</Storyboard></BeginStoryboard></EventTrigger></Rectangle.Triggers>"##,
+            animate("StartPoint", -0.56, 1.0),
+            animate("EndPoint", 0.0, 1.56),
+        )
+    } else {
+        let start = u8::from_str_radix(alpha, 16).unwrap_or_default() / 2;
+        format!(
+            r##"<Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#{start:02X}{rgb}" Offset="0"/><GradientStop Color="#{alpha}{rgb}" Offset="1"/></LinearGradientBrush></Rectangle.Fill>"##
+        )
+    };
+    let area = load_xaml(&format!(
+        r#"<Rectangle xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">{content}</Rectangle>"#
+    ))?;
+    element.cast::<super::bindings::IPanel>()?.Children()?.Append(&area.cast::<UIElement>()?)
+}
+
 /// Some automation ids also select a layout detail without a public property:
 /// `icon-field` leaves room for an icon at the start of a text box, and
 /// `overlay` lets clicks pass through to the control below. `tint-RRGGBB`
@@ -1987,10 +2018,19 @@ fn tint_icon(element: &FrameworkElement, color: &str) -> windows_core::Result<()
 /// `on_followed`. These four must not change during
 /// the life of an element. `plain-` with an
 /// optional theme removes the box of a text box. `fonts-INDEX` fills a combo box,
-/// see `list_fonts`.
+/// see `list_fonts`. `fade-AARRGGBB` and `sheen-AARRGGBB` paint an empty grid,
+/// see `paint_gradient`.
 pub(super) fn apply_hint(element: &FrameworkElement, id: &str) {
     if let Some(color) = id.strip_prefix("tint-") {
         let _ = tint_icon(element, color);
+        return;
+    }
+    if let Some(color) = id.strip_prefix("fade-") {
+        let _ = paint_gradient(element, color, false);
+        return;
+    }
+    if let Some(color) = id.strip_prefix("sheen-") {
+        let _ = paint_gradient(element, color, true);
         return;
     }
     if let Some(url) = id.strip_prefix("cover-") {

@@ -16,4 +16,5 @@ To update, copy the new crate version here and repeat these changes.
 - `src/native/winui/interaction.rs`: `set_window_placement` opens the window where it was last, maximized or not, before it is shown. Decoded covers are kept for pages opened again (`BITMAPS`, the last 200) and given up while the window is hidden.
 - `src/native/winui/content_dialog.rs` and `src/native/winui/mod.rs`: a dialog has the theme of the window, not the one of Windows (`apply_theme`).
 - `src/native/winui/interaction.rs` and `bindings.rs` (LTF AV1 Encoder): the automation id `wheel-COUNT` lets the mouse wheel go through the entries of the closed combo box under the pointer (`choose_by_wheel`); `PointerWheelChanged`, `MouseWheelDelta`, and `SetHandled` of pointer events are callable.
+- `src/native/winui/interaction.rs` (LTF AV1 Encoder): the automation ids `fade-AARRGGBB` and `sheen-AARRGGBB` fill an empty grid with a gradient, a still or a moving one (`paint_gradient`).
 - `src/native/winui/bootstrap.rs`, `mod.rs`, and `src/lib.rs` (LTF AV1 Encoder): `is_runtime_installed` tells whether the Windows App Runtime is there, before anything needs it.
