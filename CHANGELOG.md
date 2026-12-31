@@ -1,3 +1,8 @@
+## v1.0.11 - 2026-12-31
+- **Type:** patch
+- **Description:** There is no tray icon any more: closing the window ends the app, and asks first while files are processed.
+- **Notes:** The tray options in Settings are gone; "Start with Windows" stays and opens the window. A run goes on in a new window if the window should ever crash.
+
 ## v1.0.10 - 2026-12-31
 - **Type:** patch
 - **Description:** The Logs page fills the window with even margins, as in the Python app: the lines scroll in their own box, with the newest at the bottom.

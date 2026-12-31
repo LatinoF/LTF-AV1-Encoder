@@ -1,6 +1,6 @@
-//! The part of the app that always runs: tray icon, updates, and whatever has
-//! to go on without the window. It has no user interface of its own; see
-//! `link`.
+//! The part of the app that does the work: the run, updates, and the tools. It
+//! ends with the window, unless there is a tray icon (`settings::TRAY`). It has
+//! no user interface of its own; see `link`.
 
 use crate::events::{self, AppEvent};
 use crate::link::{self, Command, News, State};
@@ -80,7 +80,8 @@ pub fn run(by_windows: bool) {
     if !settings::is_separate() {
         startup::update();
     }
-    let open = by_windows && !settings.start_minimized;
+    // Without a tray icon there is nothing else to start with.
+    let open = by_windows && !(settings::TRAY && settings.start_minimized);
     if let Ok(app) = std::env::current_exe() {
         update::refresh_notes(&app);
     }
@@ -239,7 +240,14 @@ impl Background {
             AppEvent::WindowEnded(window) => {
                 // Nothing would be left to end the app with.
                 if !settings::TRAY && window == self.window as isize {
-                    self.exit();
+                    self.window = std::ptr::null_mut();
+                    if self.queue.run.is_active() {
+                        // It crashed: closing it would have ended the run.
+                        self.open();
+                        unsafe { SetTimer(self.hwnd, ALONE_TIMER, 30_000, None) };
+                    } else {
+                        self.exit();
+                    }
                 }
             }
             AppEvent::Timer(id) => {
@@ -248,7 +256,14 @@ impl Background {
                     TRAY_TIMER => self.show_tray(),
                     MEMORY_TIMER => release_memory(),
                     SAVE_TIMER => self.save_queue(),
-                    ALONE_TIMER if self.window.is_null() => self.exit(),
+                    ALONE_TIMER if self.window.is_null() => {
+                        // It may still install what it needs.
+                        if self.queue.run.is_active() || instance::has_window() {
+                            unsafe { SetTimer(self.hwnd, ALONE_TIMER, 30_000, None) };
+                        } else {
+                            self.exit();
+                        }
+                    }
                     _ => {}
                 }
             }

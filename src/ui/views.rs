@@ -517,20 +517,26 @@ impl MainWindow {
         let row = |name: &str, value: bool, message: fn(bool) -> Message| {
             setting(name, switch(name, value, ctx.callback(message)))
         };
+        let start = row("Start with Windows", self.start_with_windows, Message::SetStartWithWindows);
         let mut switches = Vec::new();
+        let mut cards = Vec::new();
         if settings::TRAY {
             switches.extend([
-                row("Start with Windows", self.start_with_windows, Message::SetStartWithWindows),
+                start,
                 row("Start minimized", settings.start_minimized, Message::SetStartMinimized),
                 row("Close to tray", settings.close_to_tray, Message::SetCloseToTray),
                 row("Minimize to tray", settings.minimize_to_tray, Message::SetMinimizeToTray),
             ]);
+        } else {
+            // Alone, so that the others stay in pairs.
+            cards.push(start);
         }
         switches.extend([
             row("Check for updates", settings.check_updates, Message::SetCheckUpdates),
             row("Install updates automatically", settings.auto_update, Message::SetAutoUpdate),
         ]);
-        stack(vec![columns(self.content_width(), 2, switches), self.update_setting(ctx)])
+        cards.extend([columns(self.content_width(), 2, switches), self.update_setting(ctx)]);
+        stack(cards)
     }
 
     fn update_setting(&self, ctx: &Ctx) -> View {

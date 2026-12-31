@@ -113,6 +113,15 @@ pub fn claim_window() -> bool {
     }
 }
 
+/// Whether a process for the window is there, also before it shows one.
+pub fn has_window() -> bool {
+    let Some(handle) = take(WINDOW) else { return true };
+    if !handle.is_null() {
+        unsafe { CloseHandle(handle) };
+    }
+    false
+}
+
 /// What this process was started for.
 pub fn runs_in_background() -> bool {
     std::env::args().any(|argument| argument == startup::ARGUMENT || argument == update::HIDDEN)

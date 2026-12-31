@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Whether the app lives on in the notification area without its window.
-pub const TRAY: bool = true;
+pub const TRAY: bool = false;
 
 /// CRF values to choose from, the best quality first.
 pub const CRF_VALUES: [u8; 8] = [16, 18, 20, 22, 24, 26, 28, 30];
