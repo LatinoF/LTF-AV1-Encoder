@@ -1,3 +1,8 @@
+## v1.0.9 - 2026-12-31
+- **Type:** patch
+- **Description:** The elapsed time stays visible when a run has ended, as in the Python app.
+- **Notes:** Files from different folders still get their outputs and a report of their own in each source folder; one folder written in different letters no longer gets two reports.
+
 ## v1.0.8 - 2026-12-31
 - **Type:** patch
 - **Description:** FFmpeg 9.1 with SVT-AV1 4.3.0 replaces FFmpeg 9.0.2 with SVT-AV1 4.2.0.

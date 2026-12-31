@@ -329,17 +329,17 @@ impl MainWindow {
     fn run_row(&self, ctx: &Ctx) -> View {
         let run = &self.state.run;
         let active = run.is_active();
-        let time = |seconds: Option<f64>| {
-            seconds.filter(|_| active).map_or_else(|| "--:--:--".into(), format_time)
-        };
+        let time = |seconds: Option<f64>| seconds.map_or_else(|| "--:--:--".into(), format_time);
+        // How long it took stays there after the end.
+        let elapsed = (run.phase != Phase::Ready).then(|| run.clock.seconds());
         let fps = run.fps.clone().filter(|_| active).unwrap_or_else(|| "--".into());
         let [first, second, third] = NUMBERS;
         let numbers = horizontal(
             8.0,
             vec![
                 number("FPS", &fps, first),
-                number("Elapsed", &time(Some(run.clock.seconds())), second),
-                number("ETA", &time(run.left), third),
+                number("Elapsed", &time(elapsed), second),
+                number("ETA", &time(run.left.filter(|_| active)), third),
             ],
         );
         let main = match run.phase {

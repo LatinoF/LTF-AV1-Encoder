@@ -125,7 +125,9 @@ pub fn write(entries: &[Entry], options: &Options) -> Vec<String> {
     let mut folders: Vec<(&Path, Vec<&Entry>)> = Vec::new();
     for entry in entries {
         let folder = entry.source.parent().unwrap_or(Path::new(""));
-        match folders.iter_mut().find(|(known, _)| *known == folder) {
+        // Windows does not tell capital letters apart.
+        let lower = |folder: &Path| folder.to_string_lossy().to_lowercase();
+        match folders.iter_mut().find(|(known, _)| lower(known) == lower(folder)) {
             Some((_, entries)) => entries.push(entry),
             None => folders.push((folder, vec![entry])),
         }
@@ -191,6 +193,29 @@ mod tests {
         assert!(write(&[], &OPTIONS).is_empty());
     }
 
+    #[test]
+    fn each_source_folder_gets_its_own_report() {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = |place: &str| {
+            let source = folder.path().join(place);
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            Entry { source, ..Entry::default() }
+        };
+        // Mixed, and one folder in other letters.
+        let entries = ["One\\a.mkv", "Two\\b.mkv", "one\\c.mkv", "One\\Sub\\d.mkv"].map(entry);
+        assert_eq!(write(&entries, &OPTIONS).len(), 3);
+        for (place, files) in [("One", vec!["a.mkv", "c.mkv"]), ("Two", vec!["b.mkv"]), ("One\\Sub", vec!["d.mkv"])] {
+            let output = folder.path().join(place).join("Output");
+            let reports: Vec<_> = std::fs::read_dir(output).unwrap().map(|file| file.unwrap().path()).collect();
+            assert_eq!(reports.len(), 1, "{place}");
+            let report = std::fs::read_to_string(&reports[0]).unwrap();
+            let named: Vec<&str> =
+                report.lines().filter_map(|line| line.strip_prefix("| ")?.split(" | ").next()).skip(1).collect();
+            assert_eq!(named, files, "{place}");
+            assert!(report.contains(&format!("- Completed files: {}\n", files.len())));
+        }
+        assert!(!folder.path().join("Output").exists());
+    }
     #[test]
     fn sizes_have_the_unit_that_fits() {
         assert_eq!(
