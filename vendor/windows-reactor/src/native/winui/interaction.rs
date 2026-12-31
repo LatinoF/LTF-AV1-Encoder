@@ -1017,6 +1017,94 @@ fn keep_scroll_position(element: &FrameworkElement, key: &str) -> windows_core::
     }
 }
 
+/// Keep a ScrollViewer at its end while its content grows, unless the user
+/// scrolled away from there.
+fn stay_at_end(element: &FrameworkElement) -> windows_core::Result<()> {
+    /// Rounding of the offsets.
+    const CLOSE: f64 = 2.0;
+    fn boxed<T, F>(handler: F) -> EventHandler<T>
+    where
+        T: windows_core::RuntimeType + 'static,
+        F: Fn(windows_core::Ref<IInspectable>, windows_core::Ref<T>) + 'static,
+    {
+        let com = windows_core::imp::DelegateBox::<EventHandler<T>, F>::new(
+            &EventHandlerBox::<T, F>::VTABLE,
+            handler,
+        );
+        unsafe { core::mem::transmute(windows_core::imp::box_new(com)) }
+    }
+    fn read(viewer: &IScrollPosition) -> windows_core::Result<(f64, f64)> {
+        let (mut offset, mut end) = (0.0, 0.0);
+        unsafe {
+            let vtable = Interface::vtable(viewer);
+            (vtable.vertical_offset)(Interface::as_raw(viewer), &mut offset).ok()?;
+            (vtable.scrollable_height)(Interface::as_raw(viewer), &mut end).ok()?;
+        }
+        Ok((offset, end))
+    }
+    let viewer = element.cast::<IScrollPosition>()?;
+    let stays = std::rc::Rc::new(Cell::new(true));
+    let last = Cell::new(0.0);
+    let state = stays.clone();
+    let moved = boxed::<ViewChangedArgs, _>(move |sender, _| {
+        if let Some(sender) = sender.as_ref()
+            && let Ok((offset, end)) = sender.cast::<IScrollPosition>().and_then(|viewer| read(&viewer))
+        {
+            // Only a way back leaves the end: when the content grew again
+            // meanwhile, the end is also further away.
+            if end - offset < CLOSE {
+                state.set(true);
+            } else if offset < last.get() {
+                state.set(false);
+            }
+            last.set(offset);
+        }
+    });
+    // The handler belongs to the element, so it must not keep it alive.
+    let weak = element.downgrade()?;
+    let known = Cell::new(0.0);
+    let arranged = boxed::<IInspectable, _>(move |_, _| {
+        let _ = (|| -> windows_core::Result<()> {
+            let Some(element) = weak.upgrade() else {
+                return Ok(());
+            };
+            let viewer = element.cast::<IScrollPosition>()?;
+            let (_, end) = read(&viewer)?;
+            if (known.replace(end) - end).abs() < 0.01 || !stays.get() {
+                return Ok(());
+            }
+            let offset = windows_reference::IReference::<f64>::from(end);
+            let mut changed = false;
+            unsafe {
+                (Interface::vtable(&viewer).change_view)(
+                    Interface::as_raw(&viewer),
+                    std::ptr::null_mut(),
+                    Interface::as_raw(&offset),
+                    std::ptr::null_mut(),
+                    true,
+                    &mut changed,
+                )
+                .ok()
+            }
+        })();
+    });
+    let events = element.cast::<ILayoutEvents>()?;
+    let mut token = 0;
+    unsafe {
+        (Interface::vtable(&viewer).add_view_changed)(
+            Interface::as_raw(&viewer),
+            Interface::as_raw(&moved),
+            &mut token,
+        )
+        .ok()?;
+        (Interface::vtable(&events).add_layout_updated)(
+            Interface::as_raw(&events),
+            Interface::as_raw(&arranged),
+            &mut token,
+        )
+        .ok()
+    }
+}
 /// Pointer drag inside one element.
 struct Follow {
     key: String,
@@ -2009,7 +2097,8 @@ fn paint_light(element: &FrameworkElement, color: &str) -> windows_core::Result<
 /// the life of an element. `plain-` with an
 /// optional theme removes the box of a text box. `fonts-INDEX` fills a combo box,
 /// see `list_fonts`. `sheen-AARRGGBB` paints an empty grid,
-/// see `paint_light`.
+/// see `paint_light`. `latest-` keeps a ScrollViewer at its end, see
+/// `stay_at_end`.
 pub(super) fn apply_hint(element: &FrameworkElement, id: &str) {
     if let Some(color) = id.strip_prefix("tint-") {
         let _ = tint_icon(element, color);
@@ -2056,6 +2145,10 @@ pub(super) fn apply_hint(element: &FrameworkElement, id: &str) {
     }
     if let Some(count) = id.strip_prefix("wheel-") {
         let _ = choose_by_wheel(element, count.parse().unwrap_or(0));
+        return;
+    }
+    if id.starts_with("latest-") {
+        let _ = stay_at_end(element);
         return;
     }
     if let Some(key) = id.strip_prefix("scroll-") {

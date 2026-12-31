@@ -775,17 +775,21 @@ impl Component for MainWindow {
             )
         });
 
-        let content = ScrollViewer::new()
-            .automation_id(format!("scroll-{}", self.page.tag()))
-            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
-            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-            .content(
-                // Transparent instead of empty, so clicks on free space register.
-                Border::new()
-                    .background(Color::transparent())
-                    .padding(layout::CONTENT_PADDING)
-                    .content(self.page_view(context)),
-            );
+        // Transparent instead of empty, so clicks on free space register.
+        let page = Border::new()
+            .background(Color::transparent())
+            .padding(layout::CONTENT_PADDING)
+            .content(self.page_view(context));
+        // Only the lines of the log scroll, not their page.
+        let content = if self.page == Page::Logs {
+            page
+        } else {
+            ScrollViewer::new()
+                .automation_id(format!("scroll-{}", self.page.tag()))
+                .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                .content(page)
+        };
 
         let settings_active = self.page == Page::Settings;
         let footer = Button::new()

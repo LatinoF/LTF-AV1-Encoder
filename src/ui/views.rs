@@ -365,13 +365,14 @@ impl MainWindow {
     }
     // -------------------------------------------------------------- Logs
 
+    /// As high as the window. The lines scroll in their box, the newest at the
+    /// bottom.
     fn logs_page(&self, ctx: &Ctx) -> View {
         /// Lines that share one block of text; only the newest block changes.
         const BLOCK: u64 = 100;
         let any = !self.log.is_empty();
         let mut blocks: Vec<(u64, Vec<&str>)> = Vec::new();
-        // The newest line is on top.
-        for (index, line) in self.log.iter().enumerate().rev() {
+        for (index, line) in self.log.iter().enumerate() {
             let block = (self.log_first + index as u64) / BLOCK;
             match blocks.last_mut() {
                 Some((last, lines)) if *last == block => lines.push(line),
@@ -393,21 +394,27 @@ impl MainWindow {
         } else {
             dim("Logs will appear here when processing starts.")
         };
-        stack(vec![
-            split_row(
+        let lines = ScrollViewer::new()
+            .automation_id("latest-log")
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(Border::new().padding(Thickness::new(16.0, 12.0, 16.0, 12.0)).content(content));
+        let buttons = horizontal(
+            8.0,
+            vec![
+                command(ctx, Icon::Copy, "Copy", None, any, Message::CopyLog),
+                command(ctx, Icon::Delete, "Clear", None, any, Message::ClearLog),
+            ],
+        );
+        Grid::new()
+            .rows([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+            .row_spacing(CARD_GAP)
+            .children((
                 page_header("Logs", &self.status),
-                horizontal(
-                    8.0,
-                    vec![
-                        command(ctx, Icon::Copy, "Copy", None, any, Message::CopyLog),
-                        command(ctx, Icon::Delete, "Clear", None, any, Message::ClearLog),
-                    ],
-                ),
-            ),
-            card(content),
-        ])
+                Border::new().grid_row(1).content(well(false, lines)),
+                Border::new().grid_row(2).horizontal_alignment(HorizontalAlignment::Right).content(buttons),
+            ))
     }
-
     // ---------------------------------------------------------- Settings
 
     fn settings_page(&self, ctx: &Ctx) -> View {

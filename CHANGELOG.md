@@ -1,3 +1,8 @@
+## v1.0.10 - 2026-12-31
+- **Type:** patch
+- **Description:** The Logs page fills the window with even margins, as in the Python app: the lines scroll in their own box, with the newest at the bottom.
+- **Notes:** The log follows new lines unless you scroll up. The progress bar no longer covers its border in the corners.
+
 ## v1.0.9 - 2026-12-31
 - **Type:** patch
 - **Description:** The elapsed time stays visible when a run has ended, as in the Python app.

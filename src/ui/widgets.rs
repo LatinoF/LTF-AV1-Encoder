@@ -446,14 +446,15 @@ impl Tone {
     }
 }
 
-/// Darker area inside a card, for a list or a bar.
+/// Darker area inside a card, for a list or a bar. Windows cuts the content off
+/// at the outside of a rounded frame, so it has an edge of its own inside.
 pub fn well(marked: bool, content: impl Into<View>) -> View {
     Border::new()
         .background(ThemeBrush::SolidBackground)
         .border_brush(if marked { ThemeBrush::Accent } else { ThemeBrush::ControlStroke })
         .border_thickness(1.0)
         .corner_radius(8.0)
-        .content(content)
+        .content(Border::new().corner_radius(7.0).content(content))
 }
 
 /// Title of a card.
