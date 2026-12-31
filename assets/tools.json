@@ -10,13 +10,13 @@
   },
   {
     "name": "FFmpeg",
-    "version": "9.0.2",
-    "link": "https://github.com/LatinoF/LTF-AV1-Encoder/releases/download/v1.0.1/FFmpeg-9.0.2.zip",
+    "version": "9.1",
+    "link": "https://github.com/LatinoF/LTF-AV1-Encoder/releases/download/v1.0.8/FFmpeg-9.1.zip",
     "files": {
-      "ffmpeg/ffmpeg.exe": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
-      "ffmpeg/ffprobe.exe": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+      "ffmpeg/ffmpeg.exe": "3ab4a9c404504ebff6662d6a48661db952f88ee7fb7d5949a711cad7a763b2cf",
+      "ffmpeg/ffprobe.exe": "ff181a5b52664aae7a9f673c3a718440706b33511e8a3e38064ff4f21f1a7bed",
       "ffmpeg/LICENSE": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
-      "ffmpeg/README.txt": "e7db34704804ed8844e837714eebbf843ca0a499555541df9e47fa2cc033dcb1"
+      "ffmpeg/README.txt": "25b75c3ab76c07ddabc1d2312543b1d1795b1f745b349db4c18e58a77e448ec8"
     }
   },
   {

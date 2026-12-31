@@ -1,3 +1,8 @@
+## v1.0.8 - 2026-12-31
+- **Type:** patch
+- **Description:** FFmpeg 9.1 with SVT-AV1 4.3.0 replaces FFmpeg 9.0.2 with SVT-AV1 4.2.0.
+- **Notes:** The app downloads it by itself after the update. The encoding parameters have not changed.
+
 ## v1.0.7 - 2026-12-31
 - **Type:** patch
 - **Description:** FFmpeg encodes directly, with the same parameters as before, and ab-av1 is only used and downloaded for the automatic CRF.
