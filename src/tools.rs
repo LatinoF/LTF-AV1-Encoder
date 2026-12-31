@@ -1,12 +1,14 @@
-//! The programs the app works with: ab-av1, FFmpeg, and MKVToolNix, in the
-//! folder `tools` beside it. PATH is only asked for one that is not there yet.
+//! The programs the app works with, in the folder `tools` beside it: FFmpeg,
+//! which encodes, MKVToolNix, and ab-av1 for the automatic CRF. PATH is only
+//! asked for one that is not there yet.
 
 use std::path::{Path, PathBuf};
 
 /// Where the programs of a run are.
 #[derive(Clone, Debug)]
 pub struct Programs {
-    pub encoder: PathBuf,
+    /// Finds the automatic CRF.
+    pub search: PathBuf,
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     pub mkvmerge: PathBuf,
@@ -14,7 +16,8 @@ pub struct Programs {
     pub mkvpropedit: PathBuf,
 }
 
-const ENCODER: &str = "ab-av1.exe";
+const SEARCH: &str = "ab-av1.exe";
+const FFMPEG: &str = "ffmpeg/ffmpeg.exe";
 
 /// The folder with the programs that come with the app: beside it, or further
 /// up when it runs where it was built.
@@ -27,7 +30,7 @@ fn folder() -> Option<PathBuf> {
     let app = std::env::current_exe().ok()?;
     let mut folders = app.ancestors().skip(1).map(|folder| folder.join("tools"));
     let beside = folders.next()?;
-    let has_encoder = |folder: &PathBuf| folder.join(ENCODER).is_file();
+    let has_encoder = |folder: &PathBuf| folder.join(FFMPEG).is_file();
     Some(if has_encoder(&beside) { beside } else { folders.find(has_encoder).unwrap_or(beside) })
 }
 
@@ -38,10 +41,11 @@ pub fn own_folder() -> Option<PathBuf> {
     (folder()? == beside).then_some(beside)
 }
 
-/// Whether no program is missing.
-pub fn are_complete() -> bool {
-    [ENCODER, "ffmpeg/ffmpeg.exe", "ffmpeg/ffprobe.exe", "mkvtoolnix/mkvmerge.exe", "mkvtoolnix/mkvextract.exe", "mkvtoolnix/mkvpropedit.exe"]
+/// Whether no program is missing, also for the automatic CRF if that is used.
+pub fn are_complete(auto_crf: bool) -> bool {
+    [FFMPEG, "ffmpeg/ffprobe.exe", "mkvtoolnix/mkvmerge.exe", "mkvtoolnix/mkvextract.exe", "mkvtoolnix/mkvpropedit.exe"]
         .iter()
+        .chain(auto_crf.then_some(&SEARCH))
         .all(|place| find(place).is_some())
 }
 
@@ -91,10 +95,15 @@ pub fn ffprobe() -> PathBuf {
 }
 
 /// Everything a run needs, or what is missing.
-pub fn programs() -> Result<Programs, String> {
+pub fn programs(auto_crf: bool) -> Result<Programs, String> {
+    let missing = |name: &str| format!("{name} was not found. \"Check now\" in Settings, General downloads it.");
+    // A run without the search would use the manual CRF instead.
+    if auto_crf && find(SEARCH).is_none() {
+        return Err(missing("ab-av1"));
+    }
     Ok(Programs {
-        encoder: find(ENCODER).ok_or("ab-av1 was not found. \"Check now\" in Settings, General downloads it.")?,
-        ffmpeg: locate("ffmpeg/ffmpeg.exe"),
+        search: locate(SEARCH),
+        ffmpeg: find(FFMPEG).ok_or_else(|| missing("FFmpeg"))?,
         ffprobe: ffprobe(),
         mkvmerge: locate("mkvtoolnix/mkvmerge.exe"),
         mkvextract: locate("mkvtoolnix/mkvextract.exe"),

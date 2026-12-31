@@ -1,3 +1,8 @@
+## v1.0.7 - 2026-12-31
+- **Type:** patch
+- **Description:** FFmpeg encodes directly, with the same parameters as before, and ab-av1 is only used and downloaded for the automatic CRF.
+- **Notes:** The app itself now stops at the first error, decodes each result to its end, and compares its length with the source. The log says why an encode failed.
+
 ## v1.0.6 - 2026-12-31
 - **Type:** patch
 - **Description:** The light of the progress bar goes through the whole bar at the start and then through the part that is not filled yet, as in the Python app, and the percentage is that of the whole run, as the bar.

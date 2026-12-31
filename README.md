@@ -22,7 +22,8 @@
 ## Features
 
 - **Batches**: add or drop MKV and MP4 files, then start, pause, or stop. Work goes on in the tray when the window is closed.
-- **Automatic CRF**: searches the value of each file that reaches VMAF 95, then 90, and otherwise uses the one you chose.
+- **Automatic CRF**: searches the value of each file that reaches VMAF 95, then 90, and otherwise uses the one you chose. Its search tool, ab-av1, is only downloaded when you turn this on.
+- **Checked results**: every new video is decoded to its end and compared with the length of its source before it gets its name.
 - **Tracks**: keeps all of them, or only Italian, English, and Japanese audio and subtitles in that order, with the right defaults.
 - **Covers**: cover images are kept unchanged as attachments, or left out.
 - **VMAF check**: compares every tenth frame of the result with the source.

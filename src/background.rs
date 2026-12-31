@@ -291,7 +291,13 @@ impl Background {
                 (self.told, self.told_items, self.told_log) = (None, None, None);
                 watch(self.window);
             }
-            Command::Settings(settings) => self.settings = *settings,
+            Command::Settings(settings) => {
+                let had_auto_crf = std::mem::replace(&mut self.settings, *settings).auto_crf;
+                // It needs a tool of its own, which is best there before a run.
+                if self.settings.auto_crf && !had_auto_crf {
+                    self.fetch_tools();
+                }
+            }
             Command::CheckUpdate => {
                 if !std::mem::replace(&mut self.state.update_busy, true) {
                     self.state.update_note = "Checking for updates…".into();
@@ -306,12 +312,12 @@ impl Background {
             Command::Remove(id) => self.queue.remove(id),
             Command::RemoveCompleted => self.queue.remove_completed(),
             Command::ClearQueue => self.queue.clear(),
-            Command::Start if !tools::are_complete() && self.fetch_tools() => {
+            Command::Start if !tools::are_complete(self.settings.auto_crf) && self.fetch_tools() => {
                 self.notify("The encoding tools are still being downloaded. Settings, General shows how far it is.");
             }
             Command::Start => {
                 let tell = |event| events::send(AppEvent::Encode(event));
-                if let Err(error) = self.queue.start(&self.settings, tools::programs(), tell) {
+                if let Err(error) = self.queue.start(&self.settings, tools::programs(self.settings.auto_crf), tell) {
                     self.notify(&error);
                 }
             }
@@ -485,9 +491,10 @@ impl Background {
     fn look_for_updates(&mut self, asked: bool, app: bool) {
         let folder = bundled::folder().filter(|_| !self.fetching && self.tools_ready.is_empty());
         self.fetching |= folder.is_some();
+        let auto_crf = self.settings.auto_crf;
         std::thread::spawn(move || {
             if let Some(folder) = folder {
-                bundled::refresh(&folder, |event| events::send(AppEvent::Tools(event)));
+                bundled::refresh(&folder, auto_crf, |event| events::send(AppEvent::Tools(event)));
             }
             if app {
                 if !asked {
@@ -521,7 +528,7 @@ impl Background {
                     Err(error) => {
                         self.state.update_busy = false;
                         self.queue.log.add(&error);
-                        if !tools::are_complete() {
+                        if !tools::are_complete(self.settings.auto_crf) {
                             self.notify(&error);
                         }
                         self.state.update_note = error;

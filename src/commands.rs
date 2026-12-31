@@ -17,10 +17,10 @@ pub fn output_path(source: &Path) -> PathBuf {
     source.parent().unwrap_or(Path::new("")).join("Output").join(name)
 }
 
-/// What ab-av1 writes to until the encode is complete.
+/// Where the video is until it is complete and checked.
 pub fn partial_path(output: &Path) -> PathBuf {
     output.with_file_name(format!(
-        ".tmp.ab-av1-encoding.{}",
+        ".tmp.encoding.{}",
         output.file_name().unwrap_or_default().to_string_lossy()
     ))
 }
@@ -45,12 +45,39 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// What FFprobe says about a source.
+#[derive(Clone, Debug, Default)]
+pub struct Source {
+    pub streams: Vec<Value>,
+    /// Seconds.
+    pub duration: Option<f64>,
+}
+
+/// Seconds a file lasts, from an answer of FFprobe about its format.
+pub fn duration(probe: &Value) -> Option<f64> {
+    let duration = &probe["format"]["duration"];
+    duration.as_str()?.parse().ok().filter(|seconds: &f64| seconds.is_finite() && *seconds > 0.0)
+}
+
+/// Frames from one keyframe to the next, at most: 10 seconds. Nothing for
+/// videos under 3 minutes, which are left to the encoder.
+fn keyframes(source: &Source) -> Option<u32> {
+    const SHORT: f64 = 180.0;
+    const SECONDS: f64 = 10.0;
+    let video = streams::main_video(&source.streams)?;
+    let (top, bottom) = fraction(&video["avg_frame_rate"]).or_else(|| fraction(&video["r_frame_rate"]))?;
+    source.duration.filter(|duration| *duration >= SHORT)?;
+    Some((SECONDS * top as f64 / bottom as f64).round() as u32)
+}
+
+/// Encodes with SVT-AV1 and copies everything else. The options are those of
+/// ab-av1 0.11, which did this before.
 pub fn encode(
-    source: &Path,
+    input: &Path,
     output: &Path,
     crf: &str,
     preset: u8,
-    streams: &[Value],
+    source: &Source,
     tracks: &Tracks,
     covers: &[Cover],
 ) -> Result<Vec<String>, String> {
@@ -61,13 +88,11 @@ pub fn encode(
     if preset >= PRESETS {
         return Err("Preset must be between 0 and 13.".into());
     }
+    let streams = &source.streams;
     let has_cover = streams.iter().any(streams::is_cover);
     if tracks.keep_images && covers.len() != streams.iter().filter(|stream| streams::is_cover(stream)).count() {
         return Err("Each attached cover must be copied before encoding.".into());
     }
-    let mut command: Vec<String> = ["encode", "--input"].map(String::from).into();
-    command.extend([text(source), "--crf".into(), crf.into(), "--preset".into(), preset.to_string()]);
-    command.extend(["--output".into(), text(output), "--verify".into(), "--fail-fast".into()]);
 
     let ordered = if tracks.filter {
         streams::filtered(streams, tracks.keep_undetermined)
@@ -103,10 +128,42 @@ pub fn encode(
             options.push((tag, format!("filename={}", cover.filename)));
         }
     }
+
+    let keyframes = keyframes(source);
+    let settings = format!("FFMPEG_ARGS=-c:v libsvtav1 -crf {crf} -preset {preset}");
+    let mut command: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).into();
+    // Its state every second, for `parse_report`.
+    command.extend(["-nostats", "-stats_period", "1", "-progress", "pipe:1"].map(String::from));
+    // Stops at the first error instead of leaving a damaged video.
+    command.extend(["-y", "-xerror", "-i"].map(String::from));
+    command.push(text(input));
+    command.extend(["-map", "0", "-c:v", "copy", "-c:v:0", "libsvtav1", "-metadata"].map(String::from));
+    command.push(settings);
+    command.extend(["-c:a", "copy", "-c:s", "copy"].map(String::from));
     for (option, value) in options {
-        command.extend(["--enc".into(), format!("{option}={value}")]);
+        command.extend([format!("-{option}"), value]);
     }
+    // Only here can the CRF have quarter steps. Keyframes also go where the
+    // scene changes, unless the encoder decides about all of them.
+    command.extend(["-svtav1-params".into(), format!("scd={}:crf={crf}", u8::from(keyframes.is_some()))]);
+    if let Some(frames) = keyframes {
+        command.extend(["-g".into(), frames.to_string()]);
+    }
+    command.extend(["-crf".into(), crf.into(), "-pix_fmt".into(), "yuv420p10le".into()]);
+    command.extend(["-preset".into(), preset.to_string()]);
+    // Matroska has no data streams, and is quicker to open with its index first.
+    command.extend(["-dn", "-cues_to_front", "y"].map(String::from));
+    command.push(text(output));
     Ok(command)
+}
+
+/// Decodes all video and audio, which shows whether a file is intact.
+pub fn decode(file: &Path) -> Vec<String> {
+    let mut command: Vec<String> =
+        ["-hide_banner", "-nostdin", "-nostats", "-v", "error", "-xerror", "-i"].map(String::from).into();
+    command.push(text(file));
+    command.extend(["-map", "0:v?", "-map", "0:a?", "-f", "null", "-"].map(String::from));
+    command
 }
 
 pub fn crf_search(source: &Path, preset: u8, vmaf: u32, temporary: &Path) -> Vec<String> {
@@ -220,7 +277,7 @@ pub fn format_time(seconds: f64) -> String {
     format!("{:02}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)
 }
 
-/// What a line of the encoder says about its progress.
+/// How far the encoder is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     /// Between 0 and 1.
@@ -231,36 +288,48 @@ pub struct Progress {
     pub left: Option<f64>,
 }
 
-/// Reads a line such as `78%, 23 fps, eta 5 seconds`.
-pub fn parse_progress(line: &str) -> Progress {
-    static PART: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(\d+(?:\.\d+)?)%,").expect("a valid pattern"));
-    static FPS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\bfps\s*[:=]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*fps\b").expect("a valid pattern")
-    });
-    static LEFT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\beta\s*[:=]?\s*((?:\d+(?:\.\d+)?\s*[hms]\s*)+)").expect("a valid pattern")
-    });
-    static UNIT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*([hms])").expect("a valid pattern"));
-    let fps = FPS
-        .captures(line)
-        .and_then(|found| found.get(1).or(found.get(2)))
-        .map(|value| value.as_str().to_owned());
-    let left = LEFT.captures(line).map(|found| {
-        let seconds = UNIT.captures_iter(&found[1]).map(|part| {
-            let value: f64 = part[1].parse().unwrap_or(0.0);
-            value
-                * match &part[2] {
-                    "h" | "H" => 3600.0,
-                    "m" | "M" => 60.0,
-                    _ => 1.0,
-                }
+impl Progress {
+    /// From what is done after so many seconds of work.
+    pub fn new(frames: u64, position: f64, duration: Option<f64>, worked: f64) -> Self {
+        let part = duration
+            .filter(|duration| *duration > 0.0 && position > 0.0)
+            .map(|duration| (position / duration).min(1.0));
+        let fps = (frames > 0 && worked > 0.0).then(|| {
+            let fps = frames as f64 / worked;
+            if fps < 10.0 { format!("{fps:.1}") } else { format!("{fps:.0}") }
         });
-        seconds.sum()
-    });
-    let part = PART.captures(line).and_then(|found| found[1].parse::<f64>().ok());
-    Progress { part: part.map(|percent| (percent / 100.0).min(1.0)), fps, left }
+        Self { part, fps, left: part.map(|part| worked * (1.0 - part) / part) }
+    }
+}
+
+/// What a line of FFmpeg with `-progress` says.
+#[derive(Debug, PartialEq)]
+pub enum Report<'a> {
+    Frames(u64),
+    /// Seconds of the video that are written.
+    Position(f64),
+    /// All values of this moment were told.
+    Complete,
+    /// Another value, or what the encoder says about itself.
+    Other,
+    /// Something went wrong.
+    Trouble(&'a str),
+}
+
+pub fn parse_report(line: &str) -> Report<'_> {
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([a-z0-9_]+)=\s*(\S*)$").expect("a valid pattern"));
+    let line = line.trim();
+    let Some(found) = VALUE.captures(line) else {
+        let harmless = line.is_empty() || line.starts_with("Svt[") && !line.starts_with("Svt[error]");
+        return if harmless { Report::Other } else { Report::Trouble(line) };
+    };
+    match &found[1] {
+        "frame" => found[2].parse().map_or(Report::Other, Report::Frames),
+        // Not known at first.
+        "out_time_us" => found[2].parse().map_or(Report::Other, |time: f64| Report::Position(time / 1e6)),
+        "progress" => Report::Complete,
+        _ => Report::Other,
+    }
 }
 
 /// A line of ab-av1 without its own time and the name of its part.
@@ -279,14 +348,20 @@ mod tests {
 
     const ALL: Tracks = Tracks { filter: false, keep_undetermined: true, keep_images: true };
 
-    fn command(streams: &[Value], tracks: Tracks, covers: &[Cover]) -> Vec<String> {
-        encode(Path::new("input.mkv"), Path::new("output.mkv"), "18", 6, streams, &tracks, covers).unwrap()
+    fn source(streams: &[Value]) -> Source {
+        Source { streams: streams.to_vec(), duration: Some(60.0) }
     }
 
-    fn encoder_options(command: &[String]) -> Vec<&str> {
-        command.windows(2).filter(|pair| pair[0] == "--enc").map(|pair| pair[1].as_str()).collect()
+    fn command(source: &Source, tracks: Tracks, covers: &[Cover]) -> Vec<String> {
+        encode(Path::new("input.mkv"), Path::new("output.mkv"), "18", 6, source, &tracks, covers).unwrap()
     }
 
+    /// What is between the copied codecs and the settings of the encoder.
+    fn stream_options(command: &[String]) -> String {
+        let command = command.join(" ");
+        let (_, options) = command.split_once("-c:s copy ").unwrap();
+        options.split_once(" -svtav1-params").unwrap().0.to_owned()
+    }
     fn plain() -> Vec<Value> {
         vec![
             json!({"index": 0, "codec_type": "video"}),
@@ -296,53 +371,48 @@ mod tests {
     }
 
     #[test]
-    fn the_encode_command_is_the_one_of_the_python_app() {
+    fn the_encode_command_is_the_one_of_ab_av1() {
+        let mut film = source(&plain());
+        film.streams[0]["avg_frame_rate"] = json!("24000/1001");
         assert_eq!(
-            command(&plain(), ALL, &[]).join(" "),
-            "encode --input input.mkv --crf 18 --preset 6 --output output.mkv --verify --fail-fast \
-             --enc max_interleave_delta=0 --enc bsf:v:0=av1_metadata"
+            command(&film, ALL, &[]).join(" "),
+            "-hide_banner -nostdin -v error -nostats -stats_period 1 -progress pipe:1 \
+             -y -xerror -i input.mkv -map 0 -c:v copy -c:v:0 libsvtav1 \
+             -metadata FFMPEG_ARGS=-c:v libsvtav1 -crf 18 -preset 6 -c:a copy -c:s copy \
+             -max_interleave_delta 0 -bsf:v:0 av1_metadata -svtav1-params scd=0:crf=18 \
+             -crf 18 -pix_fmt yuv420p10le -preset 6 -dn -cues_to_front y output.mkv"
         );
+        // From 3 minutes on, there is a keyframe at least every 10 seconds.
+        film.duration = Some(180.0);
+        assert!(command(&film, ALL, &[]).join(" ").contains(" -svtav1-params scd=1:crf=18 -g 240 -crf 18 "));
+        film.streams[0]["avg_frame_rate"] = json!("0/0");
+        assert!(command(&film, ALL, &[]).join(" ").contains(" -svtav1-params scd=0:crf=18 -crf 18 "));
+
         assert_eq!(
-            encoder_options(&command(&plain(), Tracks { filter: true, ..ALL }, &[])),
-            [
-                "max_interleave_delta=0",
-                "bsf:v:0=av1_metadata",
-                "map=-0",
-                "map=0:0",
-                "map=0:2",
-                "map=0:1",
-                "disposition:a:0=default",
-                "disposition:a:1=0"
-            ]
+            stream_options(&command(&source(&plain()), Tracks { filter: true, ..ALL }, &[])),
+            "-max_interleave_delta 0 -bsf:v:0 av1_metadata -map -0 -map 0:0 -map 0:2 -map 0:1 \
+             -disposition:a:0 default -disposition:a:1 0"
         );
     }
-
     #[test]
     fn covers_are_attached_and_not_mapped() {
-        let streams = [
+        let streams = source(&[
             json!({"index": 0, "codec_type": "video"}),
             json!({"index": 1, "codec_type": "attachment", "tags": {"filename": "font.ttf"}}),
             json!({"index": 2, "codec_type": "attachment", "tags": {"filename": "back.jpg"}}),
             json!({"index": 3, "codec_type": "video", "disposition": {"attached_pic": 1}}),
-        ];
+        ]);
         let cover =
             Cover { path: "temp.jpg".into(), filename: "cover.jpg".into(), mimetype: "image/jpeg".into() };
         assert_eq!(
-            encoder_options(&command(&streams, ALL, &[cover]))[2..],
-            [
-                "map=-0",
-                "map=0:0",
-                "map=0:1",
-                "map=0:2",
-                "attach=temp.jpg",
-                "metadata:s:t:2=mimetype=image/jpeg",
-                "metadata:s:t:2=filename=cover.jpg"
-            ]
+            stream_options(&command(&streams, ALL, &[cover])),
+            "-max_interleave_delta 0 -bsf:v:0 av1_metadata -map -0 -map 0:0 -map 0:1 -map 0:2 -attach temp.jpg \
+             -metadata:s:t:2 mimetype=image/jpeg -metadata:s:t:2 filename=cover.jpg"
         );
         // Without images only the font stays.
         assert_eq!(
-            encoder_options(&command(&streams, Tracks { keep_images: false, ..ALL }, &[]))[2..],
-            ["map=-0", "map=0:0", "map=0:1"]
+            stream_options(&command(&streams, Tracks { keep_images: false, ..ALL }, &[])),
+            "-max_interleave_delta 0 -bsf:v:0 av1_metadata -map -0 -map 0:0 -map 0:1"
         );
         // A cover that was not copied would be lost.
         assert!(encode(Path::new("a"), Path::new("b"), "18", 6, &streams, &ALL, &[]).is_err());
@@ -351,7 +421,7 @@ mod tests {
     #[test]
     fn values_the_encoder_does_not_know_are_refused() {
         for (crf, preset) in [("-1", 6), ("64", 6), ("bad", 6), ("NaN", 6), ("18", 14)] {
-            assert!(encode(Path::new("a"), Path::new("b"), crf, preset, &plain(), &ALL, &[]).is_err());
+            assert!(encode(Path::new("a"), Path::new("b"), crf, preset, &source(&plain()), &ALL, &[]).is_err());
         }
     }
 
@@ -360,7 +430,7 @@ mod tests {
         assert_eq!(output_path(Path::new("D:\\media\\a.b.mp4")), Path::new("D:\\media\\Output\\a.b.mkv"));
         assert_eq!(
             partial_path(Path::new("D:\\Output\\a.mkv")),
-            Path::new("D:\\Output\\.tmp.ab-av1-encoding.a.mkv")
+            Path::new("D:\\Output\\.tmp.encoding.a.mkv")
         );
     }
 
@@ -410,29 +480,31 @@ mod tests {
     }
 
     #[test]
-    fn progress_and_log_lines_are_read() {
-        let read = |line| {
-            let progress = parse_progress(line);
-            (progress.fps.unwrap_or_default(), progress.left.map(format_time).unwrap_or_default())
-        };
+    fn progress_is_read_from_the_values_of_ffmpeg() {
+        assert_eq!(parse_report("frame=42"), Report::Frames(42));
+        assert_eq!(parse_report("out_time_us=1750000"), Report::Position(1.75));
+        assert_eq!(parse_report("progress=continue"), Report::Complete);
+        for line in ["out_time_us=N/A", "bitrate= 512.3kbits/s", "stream_0_0_q=18.0", "Svt[info]: SVT", ""] {
+            assert_eq!(parse_report(line), Report::Other);
+        }
+        assert_eq!(parse_report("Svt[error]: no"), Report::Trouble("Svt[error]: no"));
+        assert_eq!(parse_report("Error opening input: x=1 y"), Report::Trouble("Error opening input: x=1 y"));
+
         assert_eq!(
-            read("00:02:23 Encoding #### (23 fps, eta 1m 04s)"),
-            ("23".into(), "00:01:04".into())
+            Progress::new(240, 10.0, Some(40.0), 20.0),
+            Progress { part: Some(0.25), fps: Some("12".into()), left: Some(60.0) }
         );
-        assert_eq!(read("(0.6 fps, eta 0s)"), ("0.6".into(), "00:00:00".into()));
-        assert_eq!(read("fps= 31.5 q=2"), ("31.5".into(), String::new()));
-        assert_eq!(read("eta 2h 1m"), (String::new(), "02:01:00".into()));
-        assert_eq!(parse_progress("encoding started"), Progress::default());
-        // The way ab-av1 0.11 writes it.
+        assert_eq!(Progress::new(3, 0.0, Some(40.0), 2.0), Progress { fps: Some("1.5".into()), ..Progress::default() });
+        assert_eq!(Progress::new(0, 0.0, None, 0.0), Progress::default());
+        assert_eq!(duration(&json!({"format": {"duration": "12.5"}})), Some(12.5));
+        assert_eq!(duration(&json!({"format": {"duration": "N/A"}})), None);
+    }
+
+    #[test]
+    fn lines_of_the_search_lose_their_prefix() {
         assert_eq!(
-            parse_progress("[2026-12-30T15:09:27Z INFO  ab_av1::command::encode] 78%, 23 fps, eta 5 seconds"),
-            Progress { part: Some(0.78), fps: Some("23".into()), left: Some(5.0) }
-        );
-        assert_eq!(parse_progress("3%, 9 fps, eta 4 minutes").left, Some(240.0));
-        assert_eq!(parse_progress("Encoded 6.15 MiB (24%)"), Progress::default());
-        assert_eq!(
-            clean_line("[2026-10-31T10:00:00Z INFO  ab_av1::command::encode] encoding a.mkv "),
-            "encoding a.mkv"
+            clean_line("[2026-10-31T10:00:00Z INFO  ab_av1::command::crf_search] crf 24 "),
+            "crf 24"
         );
         assert_eq!(clean_line("[other] text"), "[other] text");
     }

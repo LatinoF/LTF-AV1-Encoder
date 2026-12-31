@@ -372,7 +372,7 @@ impl MainWindow {
                 resolution: resolution.into(),
                 status,
                 vmaf: if id == 1 { Vmaf::Scores(95.42, 81.07) } else { Vmaf::None },
-                error: if status == Status::Failed { "ab-av1 exited with code 1.".into() } else { String::new() },
+                error: if status == Status::Failed { "FFmpeg exited with code 1.".into() } else { String::new() },
             })
             .collect();
         self.state.run = Run {

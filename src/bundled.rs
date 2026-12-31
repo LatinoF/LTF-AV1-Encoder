@@ -1,4 +1,4 @@
-//! Keeps ab-av1, FFmpeg, and MKVToolNix beside the app at the versions it was made for.
+//! Keeps FFmpeg, MKVToolNix, and ab-av1 beside the app at the versions it was made for.
 //! `assets/tools.json` names them with the SHA-256 of each file and a package
 //! on GitHub. Only what is missing or of another version is downloaded, so an
 //! update of the app brings its tools along, and the app also works when it
@@ -48,9 +48,10 @@ pub fn folder() -> Option<PathBuf> {
 }
 
 /// Downloads what is not as it should be. The files in use stay untouched.
-pub fn refresh(folder: &Path, tell: impl Fn(Event)) {
+/// ab-av1 is only needed for the automatic CRF.
+pub fn refresh(folder: &Path, auto_crf: bool, tell: impl Fn(Event)) {
     let mut ready = Vec::new();
-    for tool in list() {
+    for tool in list().into_iter().filter(|tool| auto_crf || tool.name != "ab-av1") {
         tool.remove_old_files(folder);
         if !tool.is_wanted(folder) {
             let _ = fs::remove_dir_all(tool.staging(folder));

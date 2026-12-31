@@ -416,10 +416,7 @@ impl Queue {
             }
             Event::Log(text) => {
                 let text = clean_line(&text);
-                // Already said, with its place in the list.
-                let known = self.run.file > 0
-                    && text.to_lowercase() == format!("encoding {}", self.name_of(self.run.file - 1)).to_lowercase();
-                if !text.is_empty() && !known {
+                if !text.is_empty() {
                     self.log.add(text);
                 }
             }
@@ -542,7 +539,7 @@ mod tests {
         assert!(queue.add(vec![folder.join("A.mkv"), folder.join("gone.mkv")]).is_empty());
         let nothing = PathBuf::from("nothing.exe");
         let programs = Programs {
-            encoder: nothing.clone(),
+            search: nothing.clone(),
             ffmpeg: nothing.clone(),
             ffprobe: nothing.clone(),
             mkvmerge: nothing.clone(),
@@ -570,8 +567,6 @@ mod tests {
         assert_eq!((queue.items.len(), queue.run.phase, queue.run.total), (2, Phase::Running, 2));
 
         queue.handle(Event::Started(0));
-        assert_eq!(last(&queue), "Processing a.mkv (1/2).");
-        queue.handle(Event::Log("[2026-10-31T10:00:00Z INFO  ab_av1::command::encode] encoding a.mkv".into()));
         assert_eq!(last(&queue), "Processing a.mkv (1/2).");
         let progress = Progress { part: Some(0.5), fps: Some("23".into()), left: Some(64.0) };
         queue.handle(Event::Progress(progress));
@@ -615,7 +610,7 @@ mod tests {
         std::fs::create_dir(folder.path().join("Output")).unwrap();
         std::fs::write(folder.path().join("Output\\a.mkv"), "").unwrap();
         let programs = crate::tools::Programs {
-            encoder: "nothing.exe".into(),
+            search: "nothing.exe".into(),
             ffmpeg: "nothing.exe".into(),
             ffprobe: "nothing.exe".into(),
             mkvmerge: "nothing.exe".into(),

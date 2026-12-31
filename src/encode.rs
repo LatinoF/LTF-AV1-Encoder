@@ -2,7 +2,7 @@
 //! cover, find the CRF, encode, refresh the statistics, and compare. It has no
 //! user interface and tells what happens with `Event`s.
 
-use crate::commands::{self, Cover, Progress, Search, Tracks};
+use crate::commands::{self, Cover, Progress, Report, Search, Source, Tracks};
 use crate::process::{Control, Step, Stop, read_lines};
 use crate::tools::Programs;
 use crate::{streams, tags};
@@ -144,15 +144,15 @@ impl Work<'_> {
 
     /// Everything up to the encoded file. Returns the streams of the source.
     fn encode(&self, index: usize, source: &Path, output: &Path) -> Step<Vec<Value>> {
-        let streams = self.probe(source)?;
-        let has_cover = streams.iter().any(streams::is_cover);
+        let probe = self.probe(source)?;
+        let has_cover = probe.streams.iter().any(streams::is_cover);
         // Lives until the encoder has attached the covers.
         let folder;
         let mut covers = Vec::new();
         if has_cover && self.options.keep_images {
             self.stage(2, "Extracting cover image");
             folder = temporary("cover")?;
-            covers = self.covers(source, &streams, folder.path())?;
+            covers = self.covers(source, &probe.streams, folder.path())?;
         } else {
             let reason = if has_cover { "Keep Images disabled" } else { "no embedded cover" };
             self.stage(2, &format!("Cover extraction skipped ({reason})"));
@@ -164,46 +164,97 @@ impl Work<'_> {
             keep_undetermined: self.options.keep_undetermined,
             keep_images: self.options.keep_images,
         };
-        let arguments =
-            commands::encode(source, output, &crf, self.options.preset, &streams, &tracks, &covers)?;
         self.stage(3, "Encoding");
+        let partial = commands::partial_path(output);
+        let arguments = commands::encode(source, &partial, &crf, self.options.preset, &probe, &tracks, &covers)?;
         let started = Instant::now();
         let paused = self.control.paused_time();
-        let code = self.encoder(arguments, |line| {
-            self.log(line);
-            let progress = commands::parse_progress(line);
-            if progress != Progress::default() {
+        let worked = || started.elapsed().saturating_sub(self.control.paused_time() - paused).as_secs_f64();
+        let (mut frames, mut position, mut tenths) = (0, 0.0, 0);
+        let mut trouble = String::new();
+        let code = self.listen(&self.programs.ffmpeg, arguments, |line| match commands::parse_report(line) {
+            Report::Frames(number) => frames = number,
+            Report::Position(seconds) => position = seconds,
+            Report::Complete => {
+                let progress = Progress::new(frames, position, probe.duration, worked());
+                let reached = progress.part.map_or(0, |part| (part * 10.0) as u32);
+                if let (true, Some(fps), Some(left)) = (reached > tenths, &progress.fps, progress.left) {
+                    tenths = reached;
+                    self.log(format!("{}%, {fps} fps, ETA {}", reached * 10, commands::format_time(left)));
+                }
                 (self.tell)(Event::Progress(progress));
             }
+            Report::Trouble(text) => {
+                self.log(text);
+                // Without the parts of FFmpeg it comes from.
+                trouble = text.rsplit_once("] ").map_or(text, |(_, reason)| reason).into();
+            }
+            Report::Other => {}
         })?;
-        let worked = started.elapsed().saturating_sub(self.control.paused_time() - paused);
-        (self.tell)(Event::EncodeTime(index, worked.as_secs_f64()));
+        (self.tell)(Event::EncodeTime(index, worked()));
         self.control.go_on()?;
         if code != 0 {
-            return Err(format!("ab-av1 exited with code {code}.").into());
+            return Err(if trouble.is_empty() {
+                format!("FFmpeg exited with code {code}.").into()
+            } else {
+                format!("FFmpeg could not encode the file: {trouble}").into()
+            });
         }
-        Ok(streams)
+        self.verify(&partial, probe.duration)?;
+        std::fs::rename(&partial, output)?;
+        Ok(probe.streams)
     }
 
-    /// Runs ab-av1 and hands over what it writes. Returns its exit code.
-    fn encoder(&self, arguments: Vec<String>, line: impl FnMut(&str)) -> Step<i32> {
+    /// Whether a new video can be decoded to its end and is as long as its
+    /// source. FFmpeg can also succeed with a source that was cut off.
+    fn verify(&self, file: &Path, expected: Option<f64>) -> Step<()> {
+        /// The last frame may take a little longer.
+        const TOLERANCE: f64 = 2.0;
+        self.log("Checking the encoded video.");
+        let mut command = Command::new(&self.programs.ffmpeg);
+        command.args(commands::decode(file));
+        let result = self.control.run(command, None)?;
+        if result.code != 0 {
+            let reason = result.detail().lines().last().unwrap_or("it cannot be decoded");
+            return Err(format!("The encoded video is damaged: {reason}").into());
+        }
+        let Some(expected) = expected else { return Ok(()) };
+        let mut command = Command::new(&self.programs.ffprobe);
+        command.args(["-v", "error", "-show_entries", "format=duration", "-of", "json"]).arg(file);
+        let result = self.control.run(command, None)?;
+        let probe: Value = serde_json::from_str(&result.output).unwrap_or_default();
+        match commands::duration(&probe) {
+            Some(duration) if (duration - expected).abs() <= TOLERANCE => Ok(()),
+            Some(duration) => Err(format!(
+                "The encoded video lasts {} instead of {}.",
+                commands::format_time(duration),
+                commands::format_time(expected)
+            )
+            .into()),
+            None => Err("FFprobe cannot read the length of the encoded video.".into()),
+        }
+    }
+
+    /// Runs a program and hands over what it writes. Returns its exit code.
+    fn listen(&self, program: &Path, arguments: Vec<String>, line: impl FnMut(&str)) -> Step<i32> {
         let (reader, writer) = std::io::pipe()?;
-        let mut command = Command::new(&self.programs.encoder);
+        let mut command = Command::new(program);
         command.args(arguments).stdout(writer.try_clone()?).stderr(writer);
         let mut running = self.control.spawn(command)?;
         read_lines(reader, line);
         running.wait(None)
     }
 
-    fn probe(&self, source: &Path) -> Step<Vec<Value>> {
+    fn probe(&self, source: &Path) -> Step<Source> {
         let mut command = Command::new(&self.programs.ffprobe);
-        command.args(["-v", "error", "-show_streams", "-of", "json"]).arg(source);
+        command.args(["-v", "error", "-show_streams", "-show_format", "-of", "json"]).arg(source);
         let result = self.control.run(command, None)?;
         if result.code != 0 {
             return Err(format!("FFprobe cannot read the file: {}", result.detail()).into());
         }
         let mut probe: Value =
             serde_json::from_str(&result.output).map_err(|_| "FFprobe returned an invalid answer.")?;
+        let duration = commands::duration(&probe);
         let streams = match probe["streams"].take() {
             Value::Array(streams) => streams,
             _ => Vec::new(),
@@ -211,7 +262,7 @@ impl Work<'_> {
         if !streams.iter().any(|stream| streams::kind(stream) == "video") {
             return Err("The source file has no video stream.".into());
         }
-        Ok(streams)
+        Ok(Source { streams, duration })
     }
 
     /// The CRF for a file, and where it comes from.
@@ -250,7 +301,7 @@ impl Work<'_> {
         let mut found = None;
         let mut failed = false;
         let arguments = commands::crf_search(source, self.options.preset, target, folder);
-        let code = self.encoder(arguments, |line| match commands::parse_search(line) {
+        let code = self.listen(&self.programs.search, arguments, |line| match commands::parse_search(line) {
             Search::Sample { crf, vmaf } => {
                 self.log(format!("CRF search sample: CRF {crf}, VMAF {vmaf:.2}."));
             }
@@ -463,7 +514,8 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    const PLAIN: &str = r#"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"audio"}]}"#;
+    const PLAIN: &str = r#"{"streams":[{"index":0,"codec_type":"video"},{"index":1,"codec_type":"audio"}],
+        "format":{"duration":"100"}}"#;
 
     /// Batch files in place of the real programs.
     struct Stage {
@@ -473,7 +525,8 @@ mod tests {
     }
 
     impl Stage {
-        /// `search` is what the encoder does for a search, by batch lines.
+        /// `search` and `encode` are what ab-av1 and FFmpeg do, by batch lines.
+        /// `encode` finds the name of the output in %OUT%.
         fn new(streams: &str, search: &str, encode: &str) -> Self {
             let folder = tempfile::tempdir().unwrap();
             let write = |name: &str, text: &str| {
@@ -483,7 +536,7 @@ mod tests {
             std::fs::write(folder.path().join("probe.json"), streams).unwrap();
             std::fs::write(
                 folder.path().join("checked.json"),
-                r#"{"streams":[{"codec_type":"video","tags":{"BPS-eng":"1"}}],"format":{}}"#,
+                r#"{"streams":[{"codec_type":"video","tags":{"BPS-eng":"1"}}],"format":{"duration":"100.4"}}"#,
             )
             .unwrap();
             std::fs::write(
@@ -505,15 +558,18 @@ mod tests {
                 "mkvmerge.cmd",
                 r#"echo {"attachments":[{"id":7,"file_name":"cover.jpg","content_type":"image/jpeg"}]}"#,
             );
-            write("ffmpeg.cmd", "exit /b 1");
-            // `encode` finds the name of the output in %OUT%.
+            // Also the comparison, which comes with other options.
             write(
-                "ab-av1.cmd",
+                "ffmpeg.cmd",
                 &format!(
-                    "echo %*>>\"%~dp0calls.txt\"\nif \"%~1\"==\"crf-search\" goto search\n\
-                     set \"OUT=%~9\"\n{encode}\nexit /b 0\n:search\n{search}"
+                    "if \"%~3\"==\"-nostats\" goto check\nif not \"%~3\"==\"-v\" exit /b 1\n\
+                     echo %*>>\"%~dp0calls.txt\"\n\
+                     :next\nset \"OUT=%~1\"\nshift\nif not \"%~1\"==\"\" goto next\n\
+                     {encode}\nexit /b 0\n:check\n\
+                     if exist \"%~dp0damaged\" (echo no more data 1>&2\nexit /b 1)\nexit /b 0"
                 ),
             );
+            write("ab-av1.cmd", &format!("echo %*>>\"%~dp0calls.txt\"\n{search}"));
             let source = folder.path().join("input.mkv");
             std::fs::write(&source, "video").unwrap();
             let options = Options {
@@ -531,7 +587,7 @@ mod tests {
         fn programs(&self) -> Programs {
             let file = |name: &str| self.folder.path().join(format!("{name}.cmd"));
             Programs {
-                encoder: file("ab-av1"),
+                search: file("ab-av1"),
                 ffmpeg: file("ffmpeg"),
                 ffprobe: file("ffprobe"),
                 mkvmerge: file("mkvmerge"),
@@ -562,7 +618,8 @@ mod tests {
         }
     }
 
-    const ENCODE: &str = "echo Encoding (23 fps, eta 1m 04s)\necho x>\"%OUT%\"";
+    const ENCODE: &str = "echo Svt[info]: Encoder 1>&2\necho frame=600\necho out_time_us=25000000\necho progress=continue\n\
+                          echo x>\"%OUT%\"";
     const FAILS: &str = "echo {\"type\":\"crf-search-error\",\"message\":\"no\"}\nexit /b 1";
 
     fn stages(events: &[Event]) -> Vec<&str> {
@@ -590,7 +647,9 @@ mod tests {
             ],
             "{events:?}"
         );
-        assert!(events.contains(&Event::Progress(Progress { part: None, fps: Some("23".into()), left: Some(64.0) })));
+        let quarter = |event: &Event| matches!(event, Event::Progress(Progress { part: Some(0.25), fps: Some(_), left: Some(_) }));
+        assert!(events.iter().any(quarter), "{events:?}");
+        assert!(!events.iter().any(|event| matches!(event, Event::Log(text) if text.contains("Svt"))));
         assert!(events.contains(&Event::Crf(0, "18".into(), "Manual".into())));
         assert_eq!(events[events.len() - 2..], [Event::Done(0), Event::Finished]);
         assert!(stage.output().is_file());
@@ -646,19 +705,35 @@ echo {"type":"crf-search-done","crf":21.5,"vmaf":95.2}"#;
         assert!(events.contains(&Event::Done(0)), "{events:?}");
         assert_eq!(stages(&events)[1], "2/5: Extracting cover image.");
         assert!(stage.read("extract.txt").starts_with("7:"));
-        assert!(stage.read("calls.txt").contains("metadata:s:t:0=filename=cover.jpg"));
+        assert!(stage.read("calls.txt").contains("filename=cover.jpg"));
     }
 
     #[test]
     fn a_failure_names_its_reason_and_leaves_nothing() {
         let stage = Stage::new(PLAIN, "", "echo x>\"%OUT%\"\nexit /b 3");
         let events = stage.run();
-        assert!(events.contains(&Event::Failed(0, "ab-av1 exited with code 3.".into())), "{events:?}");
+        assert!(events.contains(&Event::Failed(0, "FFmpeg exited with code 3.".into())), "{events:?}");
         assert_eq!(events.last(), Some(&Event::Finished));
 
+        // FFmpeg says why it failed.
+        let stage = Stage::new(PLAIN, "", "echo frame=1\necho [out#0 @ 01] [mux] Disk full 1>&2\nexit /b 3");
+        let events = stage.run();
+        assert!(events.contains(&Event::Failed(0, "FFmpeg could not encode the file: Disk full".into())), "{events:?}");
+
+        // It can also succeed with a video that is not whole.
+        let stage = Stage::new(PLAIN, "", ENCODE);
+        std::fs::write(stage.folder.path().join("damaged"), "").unwrap();
+        let events = stage.run();
+        assert!(events.contains(&Event::Failed(0, "The encoded video is damaged: no more data".into())), "{events:?}");
+        assert!(!stage.output().parent().unwrap().exists());
+        let stage = Stage::new(&PLAIN.replace("100", "103"), "", ENCODE);
+        let events = stage.run();
+        let reason = "The encoded video lasts 00:01:40 instead of 00:01:43.";
+        assert!(events.contains(&Event::Failed(0, reason.into())), "{events:?}");
+        assert!(!stage.output().parent().unwrap().exists());
         // Without its statistics the file is not kept.
         let stage = Stage::new(PLAIN, "", ENCODE);
-        std::fs::write(stage.folder.path().join("checked.json"), r#"{"streams":[],"format":{}}"#).unwrap();
+        std::fs::write(stage.folder.path().join("checked.json"), r#"{"streams":[],"format":{"duration":"100"}}"#).unwrap();
         let events = stage.run();
         assert!(events.iter().any(|event| matches!(event, Event::Failed(0, reason) if reason.contains("BPS-eng"))));
         assert!(!stage.output().parent().unwrap().exists());
@@ -680,7 +755,7 @@ echo {"type":"crf-search-done","crf":21.5,"vmaf":95.2}"#;
     fn canceling_removes_only_what_is_unfinished() {
         for auto in [false, true] {
             let wait = "ping -n 30 127.0.0.1 >nul";
-            let encode = format!("echo x>\"%~dp0Output\\.tmp.ab-av1-encoding.input.mkv\"\necho waiting\n{wait}");
+            let encode = format!("echo x>\"%OUT%\"\necho waiting\n{wait}");
             let mut stage = Stage::new(PLAIN, &format!("echo waiting\n{wait}"), &encode);
             if auto {
                 stage.options.crf = None;
